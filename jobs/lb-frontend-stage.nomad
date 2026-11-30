@@ -102,6 +102,10 @@ job "lb-frontend-stage" {
         "caddy-https=on",
         "caddy-lb-try-duration=5s",
         "caddy-lb-try-interval=250ms",
+        # Only the lb-infra webservers (with their rate limits) may call
+        # lb-frontend.pub.lb.se; direct requests get 403. lb-infra:
+        # docs/runbooks/ingress-edge-only.md.
+        "caddy-edge-only=on",
       ]
 
       check {
