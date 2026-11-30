@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { readerDocumentTitle } from "~/lib/reader-document-title"
+import {
+  readerOpenGraphAuthor,
+  readerOpenGraphDescription,
+  readerOpenGraphExcerpt,
+  readerOpenGraphMeta,
+  readerOpenGraphOrigin,
+  readerOpenGraphTitle
+} from "~/lib/reader-open-graph"
 import type {
   ReaderFacsimilePage,
   ReaderFacsimileSize,
@@ -1904,11 +1912,37 @@ function readerBodyClass(): string {
   ].filter(Boolean).join(" ")
 }
 
+const openGraphOrigin = useState("reader-open-graph-origin", () => {
+  if (import.meta.client) return window.location.origin
+  const headers = useRequestHeaders(["host", "x-forwarded-host"])
+  return readerOpenGraphOrigin({ forwardedHost: headers["x-forwarded-host"], host: headers.host })
+})
+const openGraphMeta = computed(() => {
+  const current = readerPage.value
+  if (!current || missingReader.value) return []
+  const path = beforeFragment(rawFullPath.value).split("?")[0]!
+  const author = readerOpenGraphAuthor(current.contributors)
+  const excerpt = current.mediaType === "etext" ? readerOpenGraphExcerpt(current.html) : ""
+  return readerOpenGraphMeta({
+    url: `${openGraphOrigin.value}${path}`,
+    imageUrl: `${openGraphOrigin.value}/og-image${path}`,
+    title: readerOpenGraphTitle({
+      partLabel: currentPartLabel.value,
+      title: current.title,
+      author,
+      imprintYear: current.imprintYear
+    }),
+    description: readerOpenGraphDescription(excerpt, current.title, author),
+    author
+  })
+})
+
 useHead(() => ({
   bodyAttrs: {
     class: readerBodyClass()
   },
   meta: [
+    ...openGraphMeta.value,
     ...(reader.value ? [{ name: "lbworkid", content: reader.value.workId }] : []),
     ...(currentPart.value?.title_id
       ? [{ name: "part", content: currentPart.value.title_id }]

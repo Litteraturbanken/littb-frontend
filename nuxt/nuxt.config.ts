@@ -94,6 +94,9 @@ export default defineNuxtConfig({
       process.env.NUXT_OBSERVABILITY_TRUSTED_PROXY_CIDRS || "",
     libraryApiBase: "http://127.0.0.1:8000",
     contentBase: "https://red.litteraturbanken.se",
+    // Renders Reader link-preview images (/og-image/*); production routes it
+    // to the snapshot service.
+    ogImageUpstream: "https://litteraturbanken.se",
     public: {
       apiBase: "/api/v2",
       libraryApiBase: "/api",
