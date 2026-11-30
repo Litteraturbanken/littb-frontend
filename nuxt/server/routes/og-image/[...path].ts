@@ -10,7 +10,7 @@ const PREFIX = "/og-image/"
 const forwardedResponseHeaders = ["cache-control", "content-length", "content-type", "etag", "last-modified"]
 
 function invalidPath(): never {
-  throw createError({ statusCode: 404, statusMessage: "Not a Reader page" })
+  throw createError({ statusCode: 404, statusMessage: "No such Reader page" })
 }
 
 export default defineEventHandler(async event => {
@@ -32,6 +32,10 @@ export default defineEventHandler(async event => {
     })
   } catch {
     throw createError({ statusCode: 504, statusMessage: "Preview image unavailable" })
+  }
+  if (response.status === 404) {
+    await response.body?.cancel()
+    invalidPath()
   }
   if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) {
     await response.body?.cancel()
