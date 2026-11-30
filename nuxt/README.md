@@ -31,31 +31,35 @@ current lint baseline, and the full parity gate.
 
 ## Staging deployment
 
-Run the deployment only from this repository's persistent Stage checkout:
+`scripts/deploy-stage.sh` is the only way to deploy the frontend to Stage. Run
+it from any checkout of this repository; it always deploys exactly
+`origin/stage`:
 
-```text
-<littb>
+```sh
+WAIT_FOR_BUILD=1 scripts/deploy-stage.sh
+nomad job status lb-frontend-stage
+nomad job history -p lb-frontend-stage
 ```
 
-Set `LB_INFRA_REPOSITORY` to the primary `lb-infra` checkout on `master`. The
-script acquires the shared Stage job lock, and the guard then requires a clean
-local `stage` branch whose `HEAD` exactly matches freshly fetched
-`origin/stage`. It refuses feature worktrees, stale Stage sources, and any
-lease movement before planning or Nomad registration.
+It needs `uv` and an `lb-infra` checkout beside this repository's primary
+checkout (or set `LB_INFRA_DIR`). Neither checkout has to be clean or on a
+particular branch: the script clones `origin/stage` and `lb-infra`
+`origin/master` into a release workspace under
+`~/.cache/lb-stage-releases/frontend/` (or `LB_STAGE_RELEASE_ROOT`), holds the
+shared frontend lock of your `lb-infra` checkout, and deploys from the clones
+with the Python version `lb-infra` pins. An optional Git ref argument must name
+the current `origin/stage`.
 
 The guarded sequence builds the exact Stage commit with the shared multi-arch
 builder, resolves the immutable registry digest, computes the committed
 jobspec SHA-256, validates and CAS-registers Nomad, waits for every current
 frontend allocation to be healthy, runs the public identity-bound smoke suite,
-captures a receipt, and records the verified deployment in `lb-infra`:
-
-```sh
-export LB_INFRA_REPOSITORY=/path/to/lb-infra
-export WAIT_FOR_BUILD=1
-scripts/deploy-stage.sh
-nomad job status lb-frontend-stage
-nomad job history -p lb-frontend-stage
-```
+captures a receipt, and records the verified deployment in `lb-infra`. On
+success the receipt is copied to `.stage-receipts/` in this repository's
+primary checkout and the workspace is removed. On failure the workspace is
+kept; if it holds a release journal, finish with
+`WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume`
+(see [the resume notes](../docs/stage-deployment-resume.md)).
 
 Images are SHA-pinned at
 `registry.service.consul:5000/lb-frontend:<git-sha>`. The public route is

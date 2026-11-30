@@ -34,7 +34,116 @@ validate_positive_integer STAGE_HEALTH_TIMEOUT_SECONDS 600
 validate_positive_integer STAGE_HEALTH_POLL_SECONDS 2
 validate_positive_integer BUILD_POLL_SECONDS 2
 
-: "${LB_INFRA_REPOSITORY:?set to the persistent lb-infra stage checkout}"
+# The one entry point for a frontend Stage deployment. Run it from any checkout:
+#
+#   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh            # deploy origin/stage
+#   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume   # finish an interrupted one
+#
+# It never deploys or records from a developer checkout. It clones exactly
+# origin/stage and lb-infra origin/master into a release workspace, holds the
+# shared frontend lock of the operator's lb-infra checkout, and runs this same
+# script from the clone (the release step below, marked by
+# LB_STAGE_RELEASE_WORKSPACE). Uncommitted work in either checkout is ignored.
+if [ -z "${LB_STAGE_RELEASE_WORKSPACE-}" ]; then
+  release_fail() {
+    echo "$1; staging was not deployed." >&2
+    exit 2
+  }
+  command -v uv >/dev/null || release_fail "uv is required to run the lb-infra Stage tooling"
+  caller_root="$(cd "$(dirname "$0")/.." && pwd)"
+  caller_common="$(git -C "$caller_root" rev-parse --path-format=absolute --git-common-dir)"
+  primary_root="$(dirname "$caller_common")"
+  infra_home="${LB_INFRA_DIR:-$(dirname "$primary_root")/lb-infra}"
+  [ -d "$infra_home/.git" ] || release_fail "lb-infra checkout not found at $infra_home (set LB_INFRA_DIR)"
+  infra_home="$(cd "$infra_home" && pwd)"
+  release_root="${LB_STAGE_RELEASE_ROOT:-$HOME/.cache/lb-stage-releases/frontend}"
+  receipt_archive="$primary_root/.stage-receipts"
+  mkdir -p "$release_root" "$receipt_archive"
+
+  pending_workspaces=()
+  for journal in "$release_root"/*/littb/.stage-receipts/frontend-pending.json; do
+    [ -e "$journal" ] && pending_workspaces+=("${journal%/littb/.stage-receipts/frontend-pending.json}")
+  done
+  [ ! -e "$receipt_archive/frontend-pending.json" ] \
+    || release_fail "A release journal is pending in $receipt_archive; resume it in the checkout that started it"
+
+  if [ "${1:-}" = "--resume" ]; then
+    [ "$#" -eq 1 ] || release_fail "--resume takes no other arguments"
+    [ "${#pending_workspaces[@]}" -eq 1 ] \
+      || release_fail "Expected exactly one pending release under $release_root, found ${#pending_workspaces[@]}"
+    workspace="${pending_workspaces[0]}"
+    echo "Resuming the Stage release in $workspace"
+  else
+    [ "${#pending_workspaces[@]}" -eq 0 ] \
+      || release_fail "A pending release is retained in ${pending_workspaces[0]}; run scripts/deploy-stage.sh --resume first"
+    [ "$#" -le 1 ] || release_fail "Pass at most one Git ref, which must be the current origin/stage"
+    littb_url="$(git -C "$caller_root" remote get-url origin)"
+    infra_url="$(git -C "$infra_home" remote get-url origin)"
+    candidate="$(git ls-remote "$littb_url" refs/heads/stage | awk '{print $1}')"
+    infra_sha="$(git ls-remote "$infra_url" refs/heads/master | awk '{print $1}')"
+    [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || release_fail "Could not read origin/stage"
+    [[ "$infra_sha" =~ ^[0-9a-f]{40}$ ]] || release_fail "Could not read lb-infra origin/master"
+    if [ "$#" -eq 1 ]; then
+      requested="$(git -C "$caller_root" rev-parse --verify --quiet "$1^{commit}" || true)"
+      [ "$requested" = "$candidate" ] \
+        || release_fail "Requested ref $1 is not the current origin/stage $candidate"
+    fi
+    workspace="$release_root/$(date -u +%Y%m%dT%H%M%SZ)-${candidate:0:12}"
+    mkdir "$workspace"
+    echo "Release workspace: $workspace"
+    git clone --quiet --single-branch --branch stage --reference-if-able "$primary_root" \
+      "$littb_url" "$workspace/littb"
+    git clone --quiet --single-branch --branch master --reference-if-able "$infra_home" \
+      "$infra_url" "$workspace/lb-infra"
+    [ "$(git -C "$workspace/littb" rev-parse HEAD)" = "$candidate" ] \
+      || release_fail "origin/stage moved while cloning"
+    [ "$(git -C "$workspace/lb-infra" rev-parse HEAD)" = "$infra_sha" ] \
+      || release_fail "lb-infra origin/master moved while cloning"
+    (cd "$workspace/littb" && yarn install --frozen-lockfile --ignore-scripts --non-interactive --silent)
+  fi
+
+  python_version="$(tr -d '[:space:]' <"$workspace/lb-infra/.python-version")"
+  set +e
+  LB_STAGE_RELEASE_WORKSPACE="$workspace" LB_INFRA_REPOSITORY="$workspace/lb-infra" \
+    uv run --quiet --no-project --python "$python_version" --with pyyaml \
+    python3 - "$infra_home" "$workspace" "$@" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+infra_home, workspace = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path.insert(0, str(workspace / "lb-infra"))
+from scripts.stage_guard import StageDeploymentLock, StageGuardError
+
+try:
+    with StageDeploymentLock.acquire("lb-frontend-stage", repository=infra_home):
+        completed = subprocess.run(
+            [str(workspace / "littb/scripts/deploy-stage.sh"), *sys.argv[3:]],
+            cwd=workspace / "littb",
+            check=False,
+        )
+except (OSError, StageGuardError) as error:
+    raise SystemExit(f"Cannot acquire Stage deployment lock: {error}") from None
+raise SystemExit(completed.returncode)
+PY
+  release_status=$?
+  set -e
+  if [ "$release_status" -ne 0 ]; then
+    if [ -e "$workspace/littb/.stage-receipts/frontend-pending.json" ]; then
+      echo "Release journal retained in $workspace. Retry with: WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume" >&2
+    else
+      echo "Release workspace retained for inspection: $workspace" >&2
+    fi
+    exit "$release_status"
+  fi
+  cp -p "$workspace"/littb/.stage-receipts/frontend-*.json "$receipt_archive"/
+  rm -rf "$workspace"
+  echo "Receipt archived in $receipt_archive; release workspace removed."
+  exit 0
+fi
+
+: "${LB_INFRA_REPOSITORY:?set by the release workspace step}"
 
 if [ "${1:-}" = "--stage-lock-child" ]; then
   shift
@@ -156,7 +265,7 @@ jobspec_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-jobspec.XXXXXX")"
 builder_jobspec_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-builder.XXXXXX")"
 stage_job_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-job.XXXXXX")"
 stage_allocations_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-allocations.XXXXXX")"
-trap '[ ! -e "$repo_root/.stage-receipts/frontend-pending.json" ] || echo "Release journal retained. Retry with: WAIT_FOR_BUILD=1 LB_INFRA_REPOSITORY=$LB_INFRA_REPOSITORY ./scripts/deploy-stage.sh --resume" >&2; rm -f "$lease_file" "$recheck_file" "$deployment_file" "$jobspec_file" "$stage_job_file" "$stage_allocations_file" "$builder_jobspec_file"' EXIT
+trap '[ ! -e "$repo_root/.stage-receipts/frontend-pending.json" ] || echo "Release journal retained. Retry with: WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume" >&2; rm -f "$lease_file" "$recheck_file" "$deployment_file" "$jobspec_file" "$stage_job_file" "$stage_allocations_file" "$builder_jobspec_file"' EXIT
 
 stage_cli=(python3 "$LB_INFRA_REPOSITORY/scripts/stage.py")
 release_cli=(python3 "$repo_root/scripts/stage-release.py")

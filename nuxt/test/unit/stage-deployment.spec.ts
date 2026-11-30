@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -447,6 +448,8 @@ fi
         // Exercise generic deployment guards independently of builder registration.
         BUILDER_JOB: "docker-builder-multiarch",
         REGISTRY_HOST: "registry.test:5000",
+        // Run the release step directly; the workspace step has its own tests.
+        LB_STAGE_RELEASE_WORKSPACE: directory,
         LB_INFRA_REPOSITORY: directory,
         JOBSPEC_PATH: jobspecPath,
         JOBSPEC_HASH: jobspecHash,
@@ -919,7 +922,7 @@ test("staging deploy resolves the built manifest digest before planned detached 
   expect(script).toContain('"TAG": git_sha')
   expect(script).toContain('"BUILD_ARGS": f"NUXT_BUILD_ID={git_sha}"')
   expect(script).toContain('"PUSH_GHCR": "false"')
-  expect(script).toContain(': "${LB_INFRA_REPOSITORY:?set to the persistent lb-infra stage checkout}"')
+  expect(script).toContain(': "${LB_INFRA_REPOSITORY:?set by the release workspace step}"')
   expect(script).toContain('StageDeploymentLock.acquire("lb-frontend-stage", repository=infra_repository)')
   expect(script).toContain('"${stage_cli[@]}" preflight frontend --source-repository "$repo_root" >"$lease_file"')
   expect(script).toContain('git show "$git_sha:jobs/lb-frontend-stage.nomad" >"$jobspec_file"')
@@ -974,6 +977,107 @@ test("staging refuses a stale Stage source before builder dispatch", () => {
   expect(trace).toContain("preflight 1")
   expect(trace).not.toContain("dispatch")
   expect(trace).not.toContain("nomad run")
+})
+
+function runReleaseWorkspaceStep(
+  argumentsList: string[],
+  options: { pendingWorkspace?: boolean, requestedSha?: string } = {}
+) {
+  const directory = mkdtempSync(resolve(tmpdir(), "littb-stage-workspace-"))
+  const tracePath = resolve(directory, "trace")
+  const releaseRoot = resolve(directory, "releases")
+  const remoteSha = "a".repeat(40)
+  if (options.pendingWorkspace) {
+    const receipts = resolve(releaseRoot, "20261130T000000Z-aaaaaaaaaaaa/littb/.stage-receipts")
+    mkdirSync(receipts, { recursive: true })
+    writeFileSync(resolve(receipts, "frontend-pending.json"), "{}\n")
+    const workspaceInfra = resolve(releaseRoot, "20261130T000000Z-aaaaaaaaaaaa/lb-infra")
+    mkdirSync(workspaceInfra, { recursive: true })
+    writeFileSync(resolve(workspaceInfra, ".python-version"), "3.14.10\n")
+  }
+  mkdirSync(resolve(directory, "primary/.git"), { recursive: true })
+  mkdirSync(resolve(directory, "lb-infra/.git"), { recursive: true })
+  writeExecutable(directory, "git", `#!/bin/sh
+[ "$1" != "-C" ] || shift 2
+printf 'git %s\\n' "$1" >> "$TRACE_FILE"
+case "$1" in
+  rev-parse)
+    case "$*" in
+      *--git-common-dir*) printf '%s\\n' "$GIT_COMMON_DIR" ;;
+      *) printf '%s\\n' "$REQUESTED_SHA" ;;
+    esac
+    ;;
+  remote) printf '%s\\n' 'git@example.test:repository.git' ;;
+  ls-remote) printf '%s\\trefs/heads/branch\\n' "$REMOTE_SHA" ;;
+  *) exit 64 ;;
+esac
+`)
+  writeExecutable(directory, "uv", `#!/bin/sh
+printf '%s\\n' 'uv' >> "$TRACE_FILE"
+exit 70
+`)
+  try {
+    const result = spawnSync(resolve(repositoryRoot, "scripts/deploy-stage.sh"), argumentsList, {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${directory}:${process.env.PATH || ""}`,
+        TRACE_FILE: tracePath,
+        WAIT_FOR_BUILD: "1",
+        LB_STAGE_RELEASE_WORKSPACE: undefined,
+        LB_INFRA_REPOSITORY: undefined,
+        LB_INFRA_DIR: resolve(directory, "lb-infra"),
+        LB_STAGE_RELEASE_ROOT: releaseRoot,
+        GIT_COMMON_DIR: resolve(directory, "primary/.git"),
+        REMOTE_SHA: remoteSha,
+        REQUESTED_SHA: options.requestedSha ?? remoteSha
+      }
+    })
+    const trace = existsSync(tracePath)
+      ? readFileSync(tracePath, "utf8").trim().split("\n")
+      : []
+    return { result, trace }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+test("staging deploys only from a release workspace, never from the calling checkout", () => {
+  const { result, trace } = runReleaseWorkspaceStep([])
+
+  // It clones origin/stage and lb-infra master before anything else runs.
+  expect(trace).toContain("git ls-remote")
+  expect(trace).toContain("git clone")
+  expect(trace).not.toContain("uv")
+  expect(result.status).not.toBe(0)
+})
+
+test("staging refuses a ref that is not the current origin/stage before cloning", () => {
+  const { result, trace } = runReleaseWorkspaceStep(["HEAD"], { requestedSha: "b".repeat(40) })
+
+  expect(result.status).toBe(2)
+  expect(result.stderr).toContain("is not the current origin/stage")
+  expect(trace).not.toContain("git clone")
+})
+
+test("staging refuses a new release while another release journal is pending", () => {
+  const { result, trace } = runReleaseWorkspaceStep([], { pendingWorkspace: true })
+
+  expect(result.status).toBe(2)
+  expect(result.stderr).toContain("run scripts/deploy-stage.sh --resume first")
+  expect(trace).not.toContain("git clone")
+})
+
+test("staging resume finds the one pending release workspace and needs no clone", () => {
+  const resumed = runReleaseWorkspaceStep(["--resume"], { pendingWorkspace: true })
+
+  expect(resumed.result.stdout).toContain("Resuming the Stage release in")
+  expect(resumed.trace).toContain("uv")
+  expect(resumed.trace).not.toContain("git clone")
+
+  const nothingPending = runReleaseWorkspaceStep(["--resume"])
+  expect(nothingPending.result.status).toBe(2)
+  expect(nothingPending.result.stderr).toContain("found 0")
 })
 
 test("staging aborts when origin Stage moves during build", () => {

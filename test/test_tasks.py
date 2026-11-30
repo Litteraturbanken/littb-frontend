@@ -222,6 +222,27 @@ class InvokeTaskTests(unittest.TestCase):
             ],
         )
 
+    def test_stage_deploys_origin_stage_frontend_by_default(self) -> None:
+        context = tasks.Context()
+        settings = tasks.Settings(
+            backend_app="example.web:app",
+            backend_dir=Path("/configured/backend"),
+            backend_host="127.0.0.1",
+            backend_port=8000,
+            nuxt_dir=Path("/configured/frontend/nuxt"),
+            nuxt_port=3020,
+        )
+
+        with patch.object(
+            tasks.Settings,
+            "from_environment",
+            return_value=settings,
+        ), patch.object(tasks, "_require_file"), patch.object(tasks, "_run") as run:
+            tasks.stage.body(context)
+
+        frontend_script = ROOT / "scripts" / "deploy-stage.sh"
+        self.assertEqual(run.call_args_list[-1], call(context, [str(frontend_script)], ROOT))
+
     def test_require_file_rejects_a_missing_deployment_script(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / "missing-deploy-stage.sh"

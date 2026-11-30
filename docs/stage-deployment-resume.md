@@ -1,12 +1,14 @@
 # Resuming an interrupted frontend Stage deployment
 
-Run from the clean primary `stage` checkout, using the configured infrastructure
-adapter as for a normal deployment:
+Run from any checkout, as for a normal deployment:
 
 ```sh
-WAIT_FOR_BUILD=1 LB_INFRA_REPOSITORY=/Users/johan/dev/lb-infra \
-  ./scripts/deploy-stage.sh --resume
+WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume
 ```
+
+It finds the one release workspace under `~/.cache/lb-stage-releases/frontend/`
+(or `LB_STAGE_RELEASE_ROOT`) that holds a pending journal and resumes there,
+under the same shared lock and with the same `lb-infra` clone.
 
 The original lease and immutable release identity are saved atomically in
 `.stage-receipts/frontend-pending.json` before Nomad registration. The normal
@@ -23,8 +25,9 @@ image or register a Nomad job. A failed record push can retry only the exact
 single manifest commit against its unchanged parent; unrelated commits or
 remote changes are rejected.
 
-The journal is removed only after the record is committed and pushed. Receipts
-remain available in `.stage-receipts/`. If interrupted after registration but
+The journal is removed only after the record is committed and pushed. The
+receipt is then copied to `.stage-receipts/` in the primary checkout and the
+workspace is removed. If interrupted after registration but
 before the new modify index was saved, only the immediate next job version with
 the intended immutable identity can be adopted. If registration never happened,
 or another deployment or manifest update intervened, resume stops and retains
@@ -41,5 +44,5 @@ yarn test:unit test/unit/stage-deployment.spec.ts
 ```
 
 The Python tests require the infrastructure adapter's configured Python runtime
-(currently 3.14.7). They use its actual lease/manifest/receipt models with mocked
+(its `.python-version`, currently 3.14.10). They use its actual lease/manifest/receipt models with mocked
 network and Git operations. No test deploys a job.

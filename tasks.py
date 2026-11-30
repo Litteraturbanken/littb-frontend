@@ -852,13 +852,13 @@ def status(_context: Context) -> None:
 @task(
     help={
         "backend_ref": "Backend Git ref passed to its staging script.",
-        "frontend_ref": "Frontend Git ref passed to its staging script.",
+        "frontend_ref": "Frontend Git ref; must be origin/stage, which is deployed by default.",
     },
 )
 def stage(
     context: Context,
     backend_ref: str = "HEAD",
-    frontend_ref: str = "HEAD",
+    frontend_ref: str = "",
 ) -> None:
     """Deploy the backend and frontend staging jobs from explicit Git refs."""
     settings = Settings.from_environment()
@@ -867,7 +867,7 @@ def stage(
     _require_file(backend_script, "Backend")
     _require_file(frontend_script, "Frontend")
     _run(context, [str(backend_script), backend_ref], settings.backend_dir)
-    _run(context, [str(frontend_script), frontend_ref], ROOT)
+    _run(context, [str(frontend_script), *([frontend_ref] if frontend_ref else [])], ROOT)
 
 
 @task(
