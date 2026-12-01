@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 
@@ -76,7 +77,104 @@ require(${JSON.stringify(preflightPath)})()
   })
 }
 
+const stageSessionPath = resolve(repositoryRoot, "test/e2e/stage_session.cjs")
+
+function runStageLoginPreflight(loginStatus: number, pageStatus = 200) {
+  const directory = mkdtempSync(resolve(tmpdir(), "littb-stage-login-"))
+  writeFileSync(resolve(directory, "sops"), `#!/bin/sh\nprintf '%s' '${"p".repeat(40)}'\n`)
+  chmodSync(resolve(directory, "sops"), 0o755)
+  const runner = `
+const calls = []
+global.fetch = async (url, options = {}) => {
+  calls.push({ url, method: options.method || "GET", cookie: options.headers?.cookie ?? null,
+    body: options.body ? JSON.parse(options.body) : null })
+  if (url.endsWith("/api/firstfactor")) return {
+    status: ${loginStatus},
+    headers: { getSetCookie: () => ["authelia_session=s3cr3t; domain=litteraturbanken.se; path=/; HttpOnly; secure"] }
+  }
+  if (url.endsWith("/_deployment")) return { ok: true, status: 200, json: async () => ({}) }
+  if (url.endsWith("/api/v2/openapi.json")) return {
+    ok: true, status: 200, json: async () => ({ openapi: "3.1.0", paths: { "/dictionary/articles": {} } })
+  }
+  return {
+    ok: ${pageStatus} === 200, status: ${pageStatus},
+    headers: { get: name => name === "content-type" ? "text/html" : null },
+    text: async () => '<div id="__nuxt"></div>'
+  }
+}
+const session = require(${JSON.stringify(stageSessionPath)})
+require(${JSON.stringify(preflightPath)})()
+  .then(() => {
+    const state = JSON.parse(require("node:fs").readFileSync(session.storageStatePath, "utf8"))
+    const mode = require("node:fs").statSync(session.storageStatePath).mode & 0o777
+    session.removeStorageState()
+    process.stdout.write(JSON.stringify({ calls, state, mode, removed: !require("node:fs").existsSync(session.storageStatePath) }))
+  })
+  .catch(error => { console.error(error.message); process.exitCode = 1 })
+`
+  try {
+    return spawnSync(process.execPath, ["-e", runner], {
+      encoding: "utf8",
+      env: {
+        ...identityEnvironment(undefined, undefined),
+        PATH: `${directory}:${process.env.PATH || ""}`,
+        LITTB_STAGE_SECRETS: resolve(directory, "nomad.sops.yaml"),
+        LITTB_NUXT_LIVE_ORIGIN: "https://stage.litteraturbanken.se"
+      }
+    })
+  } finally {
+    rmSync(directory, { force: true, recursive: true })
+  }
+}
+
 describe("Nuxt live-stage runner", () => {
+  test("logs in to stage.litteraturbanken.se and gives Playwright only the session cookie", () => {
+    const result = runStageLoginPreflight(200)
+    expect(result.status, result.stderr).toBe(0)
+    const { calls, state, mode, removed } = JSON.parse(result.stdout)
+    expect(calls[0]).toMatchObject({
+      url: "https://auth.litteraturbanken.se/api/firstfactor",
+      method: "POST",
+      body: { username: "codex-stage", keepMeLoggedIn: false }
+    })
+    expect(calls.slice(1).map((call: { url: string }) => call.url)).toEqual([
+      "https://stage.litteraturbanken.se/api/v2/openapi.json",
+      "https://stage.litteraturbanken.se/"
+    ])
+    for (const call of calls.slice(1)) expect(call.cookie).toBe("authelia_session=s3cr3t")
+    expect(state.cookies).toEqual([expect.objectContaining({
+      name: "authelia_session",
+      value: "s3cr3t",
+      domain: ".litteraturbanken.se",
+      secure: true,
+      httpOnly: true
+    })])
+    expect(JSON.stringify(state)).not.toContain("p".repeat(40))
+    expect(mode).toBe(0o600)
+    expect(removed).toBe(true)
+  })
+
+  test("fails fast when the stage login or the logged-in page is refused", () => {
+    const refused = runStageLoginPreflight(401)
+    expect(refused.status).not.toBe(0)
+    expect(refused.stderr).toContain("auth.litteraturbanken.se answered HTTP 401 for codex-stage")
+
+    const redirected = runStageLoginPreflight(200, 302)
+    expect(redirected.status).not.toBe(0)
+    expect(redirected.stderr).toContain("(HTTP 302)")
+    expect(redirected.stderr).not.toContain("s3cr3t")
+  })
+
+  test("uses the stage session only for the exact stage origin", () => {
+    const session = require(stageSessionPath)
+    expect(session.requiresStageLogin("https://stage.litteraturbanken.se")).toBe(true)
+    expect(session.requiresStageLogin("https://stage.litteraturbanken.se/")).toBe(true)
+    expect(session.requiresStageLogin("http://127.0.0.1:3020")).toBe(false)
+    expect(session.requiresStageLogin("https://red.litteraturbanken.se")).toBe(false)
+    expect(config.use.storageState).toBeUndefined()
+    expect(config.globalTeardown).toContain("nuxt_live_teardown.cjs")
+  })
+
   test("uses bounded parallel workers with the existing preflight and no retries", () => {
     expect(config.fullyParallel).toBe(true)
     expect(config.workers).toBeGreaterThan(1)

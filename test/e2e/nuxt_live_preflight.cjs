@@ -1,4 +1,10 @@
 const { isDeepStrictEqual } = require("node:util")
+const {
+    loginToStage,
+    removeStorageState,
+    requiresStageLogin,
+    writeStorageState
+} = require("./stage_session.cjs")
 
 const nuxtOrigin = (process.env.LITTB_NUXT_LIVE_ORIGIN || "http://127.0.0.1:3020")
     .replace(/\/$/, "")
@@ -12,10 +18,18 @@ if (Boolean(expectedGitSha) !== Boolean(expectedImageDigest)) {
     )
 }
 
+// Set by the preflight when the origin is behind the Authelia login.
+let sessionCookieHeader
+
 async function getResponse(label, url) {
     let response
+    const headers = sessionCookieHeader ? { cookie: sessionCookieHeader } : {}
     try {
-        response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+        response = await fetch(url, {
+            headers,
+            redirect: "manual",
+            signal: AbortSignal.timeout(5000)
+        })
     } catch (error) {
         throw new Error(`${label} preflight failed: ${url} (${error.message})`)
     }
@@ -80,7 +94,18 @@ async function requireNuxt() {
 }
 
 module.exports = async function nuxtLivePreflight() {
-    await requireDeploymentIdentity()
-    await requireBackend()
-    await requireNuxt()
+    if (requiresStageLogin(nuxtOrigin)) {
+        const cookie = await loginToStage()
+        sessionCookieHeader = `${cookie.name}=${cookie.value}`
+        writeStorageState(cookie)
+    }
+    try {
+        await requireDeploymentIdentity()
+        await requireBackend()
+        await requireNuxt()
+    } catch (error) {
+        // Playwright skips the teardown when setup fails.
+        removeStorageState()
+        throw error
+    }
 }

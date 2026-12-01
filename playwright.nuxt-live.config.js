@@ -1,5 +1,6 @@
 const { defineConfig, devices } = require("@playwright/test")
 const { availableParallelism } = require("node:os")
+const { requiresStageLogin, storageStatePath } = require("./test/e2e/stage_session.cjs")
 
 const nuxtOrigin = (process.env.LITTB_NUXT_LIVE_ORIGIN || "http://127.0.0.1:3020")
     .replace(/\/$/, "")
@@ -23,8 +24,11 @@ module.exports = defineConfig({
     timeout: 60000,
     expect: { timeout: 10000 },
     globalSetup: require.resolve("./test/e2e/nuxt_live_preflight.cjs"),
+    globalTeardown: require.resolve("./test/e2e/nuxt_live_teardown.cjs"),
     use: {
         baseURL: nuxtOrigin,
+        // The preflight logs in to stage.litteraturbanken.se and writes this.
+        ...(requiresStageLogin(nuxtOrigin) ? { storageState: storageStatePath } : {}),
         trace: "retain-on-failure",
         navigationTimeout: 30000,
         actionTimeout: 10000
