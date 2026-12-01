@@ -86,6 +86,25 @@ job "lb-frontend-stage" {
       port "http" {
         static = var.http_port
       }
+
+      # The content task listens on 127.0.0.1 only; Nomad just reserves the
+      # port number.
+      port "content" {}
+    }
+
+    # Reader content (/red, /bilder, /txt, /export/faksimil) is read from the
+    # cluster-wide host volumes, so the frontend never fetches it back through
+    # red.litteraturbanken.se and the public edge.
+    volume "nfs" {
+      type      = "host"
+      source    = "nfs"
+      read_only = true
+    }
+
+    volume "littbox" {
+      type      = "host"
+      source    = "littbox"
+      read_only = true
     }
 
     service {
@@ -159,7 +178,7 @@ job "lb-frontend-stage" {
         NUXT_OBSERVABILITY_HMAC_SECRET          = "${secret.runtime.observability_hmac_secret}"
         NUXT_API_BASE                           = "http://lb-backend-stage.service.consul:5003/v2"
         NUXT_LIBRARY_API_BASE                   = "http://lb-backend-stage.service.consul:5003"
-        NUXT_CONTENT_BASE                       = "https://red.litteraturbanken.se"
+        NUXT_CONTENT_BASE                       = "http://127.0.0.1:${NOMAD_PORT_content}"
         PUBLIC_RESOURCE_ORIGIN                  = "https://stage.litteraturbanken.se"
       }
 
@@ -212,7 +231,7 @@ job "lb-frontend-stage" {
               exit 1
               ;;
           esac
-          if [ "$NUXT_CONTENT_BASE" != "https://red.litteraturbanken.se" ]; then
+          if [ -z "$NOMAD_PORT_content" ] || [ "$NUXT_CONTENT_BASE" != "http://127.0.0.1:$NOMAD_PORT_content" ]; then
             echo "invalid NUXT_CONTENT_BASE" >&2
             exit 1
           fi
@@ -229,6 +248,99 @@ job "lb-frontend-stage" {
       resources {
         cpu    = 500
         memory = 768
+      }
+    }
+
+    # Serves reader content to the frontend task on 127.0.0.1. The handlers
+    # match the stage.litteraturbanken.se vhost in lb-infra
+    # config/caddy/webservers/Caddyfile, which uses the same /mnt/nfs/lb and
+    # /mnt/littbox paths; keep them in step. EPUB and R2 PDF exports are not
+    # served here: the webservers answer those before a request reaches Nuxt.
+    task "content" {
+      driver = "docker"
+      user   = "65534"
+
+      lifecycle {
+        hook    = "prestart"
+        sidecar = true
+      }
+
+      volume_mount {
+        volume      = "nfs"
+        destination = "/mnt/nfs"
+        read_only   = true
+      }
+
+      volume_mount {
+        volume      = "littbox"
+        destination = "/mnt/littbox"
+        read_only   = true
+      }
+
+      config {
+        image        = "caddy@sha256:ce773ec7a742ce15ee6bf2bb5f65882b9e2a4487b10733e6f1484f86e6b5d8bc"
+        network_mode = "host"
+        command      = "/usr/bin/caddy"
+        args         = ["run", "--config", "/local/Caddyfile", "--adapter", "caddyfile"]
+      }
+
+      template {
+        destination = "local/Caddyfile"
+        data        = <<-CADDY
+          {
+            admin off
+            persist_config off
+            auto_https off
+          }
+
+          http://:{{ env "NOMAD_PORT_content" }} {
+            bind 127.0.0.1
+
+            handle /txt/* {
+              root * /mnt/littbox
+              header Cache-Control "no-store"
+              header Cache-Control "no-cache" {
+                match status 2xx 3xx
+              }
+              try_files red/{path} red_live/{path} =404
+              file_server
+            }
+            handle /export/faksimil/* {
+              root * /mnt/littbox
+              try_files red{path} red_live{path} =404
+              file_server
+            }
+            handle /red/om/start/startsida-ny.html {
+              root * /mnt/nfs/lb/pub
+              header Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+              try_files /red{path} /live{path}
+              file_server
+            }
+            handle /red/* {
+              root * /mnt/nfs/lb/pub
+              try_files /red{path} /live{path}
+              file_server {
+                precompressed gzip br
+              }
+            }
+            handle /bilder/* {
+              root * /mnt/nfs/lb/pub
+              uri replace /bilder /red/bilder
+              try_files /red{path} /live{path}
+              file_server {
+                precompressed gzip br
+              }
+            }
+            handle {
+              respond 404
+            }
+          }
+        CADDY
+      }
+
+      resources {
+        cpu    = 100
+        memory = 64
       }
     }
   }

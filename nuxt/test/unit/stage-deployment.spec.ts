@@ -547,7 +547,8 @@ esac
         GIT_SHA: gitShaValue,
         IMAGE_DIGEST: imageDigestValue,
         IMAGE_REF: imageRefValue,
-        NUXT_CONTENT_BASE: "https://red.litteraturbanken.se",
+        NOMAD_PORT_content: "3021",
+        NUXT_CONTENT_BASE: "http://127.0.0.1:3021",
         PUBLIC_RESOURCE_ORIGIN: "https://stage.litteraturbanken.se",
         PROBE_SHOULD_FAIL: "0",
         ...environmentOverrides,
@@ -810,7 +811,7 @@ test("staging Nomad service exposes the digest-pinned Nuxt runtime through publi
   expect(jobspec).not.toContain("/secrets/lb_observability_hmac_secret")
   expect(normalizedJobspec).toContain('NUXT_API_BASE = "http://lb-backend-stage.service.consul:5003/v2"')
   expect(normalizedJobspec).toContain('NUXT_LIBRARY_API_BASE = "http://lb-backend-stage.service.consul:5003"')
-  expect(normalizedJobspec).toContain('NUXT_CONTENT_BASE = "https://red.litteraturbanken.se"')
+  expect(environment.NUXT_CONTENT_BASE).toBe("http://127.0.0.1:${NOMAD_PORT_content}")
   expect(normalizedJobspec).toContain(
     'PUBLIC_RESOURCE_ORIGIN = "https://stage.litteraturbanken.se"'
   )
@@ -1287,6 +1288,25 @@ test.each([
   expect(trace).not.toContain("nomad run")
 })
 
+test("staging reads reader content from its loopback sidecar, not the public edge", () => {
+  const jobspec = readRepositoryFile("jobs/lb-frontend-stage.nomad")
+  const normalizedJobspec = jobspec.replace(/[ \t]+/gu, " ")
+  const sidecar = jobspec.match(/\n {4}task "content" \{(?<body>[\s\S]*?)\n {4}\}\n/u)?.groups?.body
+
+  expect(sidecar).toBeDefined()
+  expect(normalizedJobspec).toMatch(/volume "nfs" \{\s*type = "host"\s*source = "nfs"\s*read_only = true/u)
+  expect(normalizedJobspec).toMatch(/volume "littbox" \{\s*type = "host"\s*source = "littbox"\s*read_only = true/u)
+  expect(sidecar).not.toContain("STAGE_COMPONENT")
+  expect(sidecar).toMatch(/hook\s*=\s*"prestart"/u)
+  expect(sidecar).toMatch(/sidecar\s*=\s*true/u)
+  expect(sidecar).toContain('http://:{{ env "NOMAD_PORT_content" }} {')
+  expect(sidecar).toContain("bind 127.0.0.1")
+  expect(sidecar).toContain("root * /mnt/nfs/lb/pub")
+  expect(sidecar).toContain("try_files /red{path} /live{path}")
+  expect(sidecar).toContain("root * /mnt/littbox")
+  expect(sidecar).not.toContain("red.litteraturbanken.se")
+})
+
 test("staging entrypoint starts only with exact immutable identity values", () => {
   const { result, trace } = runStageEntrypoint(gitSha, imageDigest)
 
@@ -1317,6 +1337,9 @@ test("staging runbook binds the live suite to the deployed Git and image identit
 
 test.each([
   ["content source", { NUXT_CONTENT_BASE: "https://stage.litteraturbanken.se" }],
+  ["public content source", { NUXT_CONTENT_BASE: "https://red.litteraturbanken.se" }],
+  ["content port", { NUXT_CONTENT_BASE: "http://127.0.0.1:3022" }],
+  ["missing content port", { NOMAD_PORT_content: "", NUXT_CONTENT_BASE: "http://127.0.0.1:" }],
   ["public resource origin", { PUBLIC_RESOURCE_ORIGIN: "https://red.litteraturbanken.se" }]
 ])("staging entrypoint rejects a changed %s before the preflight", (_name, overrides) => {
   const { result, trace } = runStageEntrypoint(gitSha, imageDigest, undefined, overrides)
