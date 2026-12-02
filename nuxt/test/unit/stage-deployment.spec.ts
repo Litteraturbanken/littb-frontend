@@ -317,7 +317,18 @@ elif [ "$1" = "-" ] && [ -n "$2" ] && [ "$2" = "\${LB_STAGE_LOCK_FD:-}" ]; then
   exit "$status"
 elif [ "\${1##*/}" = "stage-release.py" ]; then
   case "$2" in
-    prepare|finish) ;;
+    supersede-baseline)
+      [ "$5" = "$LB_STAGE_SUPERSEDE_JOURNAL" ] || exit 65
+      printf '%s\\n' '{"superseded":true}' > "$6"
+      printf '%s\\n' 'supersede-baseline' >> "$TRACE_FILE"
+      ;;
+    prepare)
+      if [ "$#" -ne 8 ]; then
+        [ "$#" -eq 10 ] && [ "\${10}" = "$LB_STAGE_SUPERSEDE_JOURNAL" ] || exit 65
+        printf '%s\\n' 'prepare supersedes' >> "$TRACE_FILE"
+      fi
+      ;;
+    finish) ;;
     validate)
       printf '%s\\n' '{"source":{"git_sha":"${gitSha}"},"image":{"digest":"${imageDigest}","reference":"registry.test:5000/lb-frontend@${imageDigest}"}}' > "$6"
       printf '%s\\n' 'record'
@@ -333,6 +344,9 @@ elif [ "\${1##*/}" = "stage.py" ]; then
       count=$((count + 1))
       printf '%s' "$count" > "$count_file"
       printf '%s\\n' "preflight $count" >> "$TRACE_FILE"
+      case "$*" in
+        *--supersede-deployment*) printf '%s\\n' "preflight $count supersedes" >> "$TRACE_FILE" ;;
+      esac
       if [ "\${DEPLOY_BRANCH:-stage}" != "stage" ]; then
         echo 'stage: deployment requires the exact persistent stage checkout' >&2
         exit 2
@@ -925,7 +939,7 @@ test("staging deploy resolves the built manifest digest before planned detached 
   expect(script).toContain('"PUSH_GHCR": "false"')
   expect(script).toContain(': "${LB_INFRA_REPOSITORY:?set by the release workspace step}"')
   expect(script).toContain('StageDeploymentLock.acquire("lb-frontend-stage", repository=infra_repository)')
-  expect(script).toContain('"${stage_cli[@]}" preflight frontend --source-repository "$repo_root" >"$lease_file"')
+  expect(script).toContain('"${stage_cli[@]}" preflight frontend --source-repository "$repo_root" ${preflight_supersede[@]+"${preflight_supersede[@]}"} >"$lease_file"')
   expect(script).toContain('git show "$git_sha:jobs/lb-frontend-stage.nomad" >"$jobspec_file"')
   expect(script).toContain('shasum -a 256 "$jobspec_file"')
   expect(script).toContain('recheck_lease "before Nomad planning"')
@@ -1066,7 +1080,51 @@ test("staging refuses a new release while another release journal is pending", (
 
   expect(result.status).toBe(2)
   expect(result.stderr).toContain("run scripts/deploy-stage.sh --resume first")
+  expect(result.stderr).toContain("--supersede if it can no longer finish")
   expect(trace).not.toContain("git clone")
+})
+
+test("staging --supersede starts a fresh release over the one pending journal", () => {
+  const superseding = runReleaseWorkspaceStep(["--supersede"], { pendingWorkspace: true })
+
+  expect(superseding.result.stdout).toContain("Superseding the pending Stage release in")
+  expect(superseding.trace).toContain("git ls-remote")
+  expect(superseding.trace).toContain("git clone")
+
+  const nothingPending = runReleaseWorkspaceStep(["--supersede"])
+  expect(nothingPending.result.status).toBe(2)
+  expect(nothingPending.result.stderr).toContain("to supersede, found 0")
+  expect(nothingPending.trace).not.toContain("git clone")
+
+  const withRef = runReleaseWorkspaceStep(["--supersede", "HEAD"], { pendingWorkspace: true })
+  expect(withRef.result.status).toBe(2)
+  expect(withRef.result.stderr).toContain("--supersede takes no other arguments")
+})
+
+test("staging superseding release leases and prepares over the pending deployment", () => {
+  const journal = "/releases/older/littb/.stage-receipts/frontend-pending.json"
+  const { result, trace } = runDeployStage("1", undefined, {
+    environment: { LB_STAGE_SUPERSEDE_JOURNAL: journal }
+  })
+
+  expect(result.status, result.stderr).toBe(0)
+  expect(trace.indexOf("supersede-baseline")).toBeLessThan(trace.indexOf("preflight 1"))
+  const preflights = trace.filter(line => /^preflight \d+$/u.test(line))
+  expect(preflights.length).toBeGreaterThan(1)
+  for (const line of preflights) expect(trace).toContain(`${line} supersedes`)
+  expect(trace).toContain("prepare supersedes")
+  expect(trace).toContain("nomad run")
+  expect(trace).toContain("record")
+})
+
+test("staging without a pending release neither supersedes nor passes extra arguments", () => {
+  const { result, trace } = runDeployStage("1")
+
+  expect(result.status, result.stderr).toBe(0)
+  expect(trace).not.toContain("supersede-baseline")
+  expect(trace.some(line => line.endsWith("supersedes"))).toBe(false)
+  expect(trace).not.toContain("prepare supersedes")
+  expect(trace).toContain("nomad run")
 })
 
 test("staging resume finds the one pending release workspace and needs no clone", () => {

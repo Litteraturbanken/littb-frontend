@@ -38,6 +38,14 @@ validate_positive_integer BUILD_POLL_SECONDS 2
 #
 #   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh            # deploy origin/stage
 #   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume   # finish an interrupted one
+#   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --supersede  # replace a stuck one
+#
+# --supersede deploys the current origin/stage over a pending release whose
+# job is live but which cannot finish (for example because its own frozen
+# live checks no longer pass). The new release checks that the pending
+# release is exactly what runs, descends from it, verifies itself, and
+# records the manifest straight from its last recorded state. The superseded
+# journal is archived as .stage-receipts/frontend-superseded-<sha>.json.
 #
 # It never deploys or records from a developer checkout. It clones exactly
 # origin/stage and lb-infra origin/master into a release workspace, holds the
@@ -67,6 +75,17 @@ if [ -z "${LB_STAGE_RELEASE_WORKSPACE-}" ]; then
   [ ! -e "$receipt_archive/frontend-pending.json" ] \
     || release_fail "A release journal is pending in $receipt_archive; resume it in the checkout that started it"
 
+  supersede_journal=""
+  if [ "${1:-}" = "--supersede" ]; then
+    [ "$#" -eq 1 ] || release_fail "--supersede takes no other arguments"
+    [ "${#pending_workspaces[@]}" -eq 1 ] \
+      || release_fail "Expected exactly one pending release under $release_root to supersede, found ${#pending_workspaces[@]}"
+    supersede_journal="${pending_workspaces[0]}/littb/.stage-receipts/frontend-pending.json"
+    echo "Superseding the pending Stage release in ${pending_workspaces[0]}"
+    set --
+    pending_workspaces=()
+  fi
+
   if [ "${1:-}" = "--resume" ]; then
     [ "$#" -eq 1 ] || release_fail "--resume takes no other arguments"
     [ "${#pending_workspaces[@]}" -eq 1 ] \
@@ -75,7 +94,7 @@ if [ -z "${LB_STAGE_RELEASE_WORKSPACE-}" ]; then
     echo "Resuming the Stage release in $workspace"
   else
     [ "${#pending_workspaces[@]}" -eq 0 ] \
-      || release_fail "A pending release is retained in ${pending_workspaces[0]}; run scripts/deploy-stage.sh --resume first"
+      || release_fail "A pending release is retained in ${pending_workspaces[0]}; run scripts/deploy-stage.sh --resume first (or --supersede if it can no longer finish)"
     [ "$#" -le 1 ] || release_fail "Pass at most one Git ref, which must be the current origin/stage"
     littb_url="$(git -C "$caller_root" remote get-url origin)"
     infra_url="$(git -C "$infra_home" remote get-url origin)"
@@ -105,6 +124,7 @@ if [ -z "${LB_STAGE_RELEASE_WORKSPACE-}" ]; then
   python_version="$(tr -d '[:space:]' <"$workspace/lb-infra/.python-version")"
   set +e
   LB_STAGE_RELEASE_WORKSPACE="$workspace" LB_INFRA_REPOSITORY="$workspace/lb-infra" \
+    LB_STAGE_SUPERSEDE_JOURNAL="$supersede_journal" \
     uv run --quiet --no-project --python "$python_version" --with pyyaml \
     python3 - "$infra_home" "$workspace" "$@" <<'PY'
 import os
@@ -139,6 +159,16 @@ PY
   fi
   cp -p "$workspace"/littb/.stage-receipts/frontend-*.json "$receipt_archive"/
   rm -rf "$workspace"
+  # Releases superseded by this one (or by an earlier, since finished one).
+  for superseded in "$release_root"/*/littb/.stage-receipts/frontend-superseded.json; do
+    [ -e "$superseded" ] || continue
+    superseded_workspace="${superseded%/littb/.stage-receipts/frontend-superseded.json}"
+    [ ! -e "$superseded_workspace/littb/.stage-receipts/frontend-pending.json" ] || continue
+    superseded_sha="$(git -C "$superseded_workspace/littb" rev-parse HEAD)"
+    cp -p "$superseded" "$receipt_archive/frontend-superseded-$superseded_sha.json"
+    rm -rf "$superseded_workspace"
+    echo "Superseded release $superseded_sha archived in $receipt_archive"
+  done
   echo "Receipt archived in $receipt_archive; release workspace removed."
   exit 0
 fi
@@ -265,10 +295,14 @@ jobspec_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-jobspec.XXXXXX")"
 builder_jobspec_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-builder.XXXXXX")"
 stage_job_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-job.XXXXXX")"
 stage_allocations_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-allocations.XXXXXX")"
-trap '[ ! -e "$repo_root/.stage-receipts/frontend-pending.json" ] || echo "Release journal retained. Retry with: WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume" >&2; rm -f "$lease_file" "$recheck_file" "$deployment_file" "$jobspec_file" "$stage_job_file" "$stage_allocations_file" "$builder_jobspec_file"' EXIT
+trap '[ ! -e "$repo_root/.stage-receipts/frontend-pending.json" ] || echo "Release journal retained. Retry with: WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume" >&2; rm -f "$lease_file" "$recheck_file" "$deployment_file" "$jobspec_file" "$stage_job_file" "$stage_allocations_file" "$builder_jobspec_file" ${superseded_baseline_file:+"$superseded_baseline_file"}' EXIT
 
 stage_cli=(python3 "$LB_INFRA_REPOSITORY/scripts/stage.py")
 release_cli=(python3 "$repo_root/scripts/stage-release.py")
+# Set by the workspace step for --supersede: the pending journal to replace.
+superseded_baseline_file=""
+preflight_supersede=()
+prepare_supersede=()
 if [ "$requested_ref" = "--resume" ]; then
   record_command="$("${release_cli[@]}" validate "$repo_root" "$LB_INFRA_REPOSITORY" "$lease_file" "$deployment_file")"
   read -r git_sha image_digest immutable_image_ref <<EOF
@@ -280,7 +314,13 @@ if [ -e "$repo_root/.stage-receipts/frontend-pending.json" ]; then
   exit 2
 fi
 requested_git_sha="$(git rev-parse --verify "${requested_ref}^{commit}")"
-"${stage_cli[@]}" preflight frontend --source-repository "$repo_root" >"$lease_file"
+if [ -n "${LB_STAGE_SUPERSEDE_JOURNAL:-}" ]; then
+  superseded_baseline_file="$(mktemp "${stage_tmpdir}/lb-stage-frontend-superseded.XXXXXX")"
+  "${release_cli[@]}" supersede-baseline "$repo_root" "$LB_INFRA_REPOSITORY" "$LB_STAGE_SUPERSEDE_JOURNAL" "$superseded_baseline_file"
+  preflight_supersede=(--supersede-deployment "$superseded_baseline_file")
+  prepare_supersede=("$superseded_baseline_file" "$LB_STAGE_SUPERSEDE_JOURNAL")
+fi
+"${stage_cli[@]}" preflight frontend --source-repository "$repo_root" ${preflight_supersede[@]+"${preflight_supersede[@]}"} >"$lease_file"
 git_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["candidate_sha"])' "$lease_file")"
 
 if [ "$requested_git_sha" != "$git_sha" ]; then
@@ -297,7 +337,7 @@ fi
 
 recheck_lease() {
   local boundary="$1"
-  "${stage_cli[@]}" preflight frontend --source-repository "$repo_root" >"$recheck_file"
+  "${stage_cli[@]}" preflight frontend --source-repository "$repo_root" ${preflight_supersede[@]+"${preflight_supersede[@]}"} >"$recheck_file"
   if ! cmp -s "$lease_file" "$recheck_file"; then
     echo "Stage lease changed $boundary; staging was not deployed." >&2
     exit 1
@@ -687,7 +727,7 @@ case "$plan_modify_index" in
 esac
 
 recheck_lease "before Nomad registration"
-"${release_cli[@]}" prepare "$repo_root" "$LB_INFRA_REPOSITORY" "$lease_file" "$immutable_image_ref" "$image_digest" "$jobspec_blob_sha256"
+"${release_cli[@]}" prepare "$repo_root" "$LB_INFRA_REPOSITORY" "$lease_file" "$immutable_image_ref" "$image_digest" "$jobspec_blob_sha256" ${prepare_supersede[@]+"${prepare_supersede[@]}"}
 nomad run -check-index "$plan_modify_index" -detach "${nomad_identity_vars[@]}" "$jobspec_file"
 
 wait_for_healthy_stage_allocations

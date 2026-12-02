@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch, Mock
 
 SPEC = importlib.util.spec_from_file_location('stage_release', Path(__file__).resolve().parents[1] / 'scripts/stage-release.py')
@@ -39,6 +40,7 @@ class ReleaseTests(unittest.TestCase):
                          job_modify_index=self.current.nomad.job_modify_index + 100)
         self.live.sha256.return_value = 'b' * 64
         for name, result in [('require_exact_remote_stage', self.sha),
+                             ('require_released_remote_stage', self.sha),
                              ('require_live_identity', self.live),
                              ('inspect_live_identity', self.live),
                              ('_require_identity_endpoint', None),
@@ -108,11 +110,22 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'manifest changed'):
             self.validate()
 
-    def test_candidate_drift_is_rejected(self):
+    def test_rewound_stage_is_rejected(self):
         self.prepare()
-        self.require_exact_remote_stage.return_value = 'd' * 40
-        with self.assertRaisesRegex(ValueError, 'candidate changed'):
+        self.require_released_remote_stage.side_effect = self.guard.StageGuardError(
+            'origin/stage no longer contains the released commit')
+        with self.assertRaisesRegex(self.guard.StageGuardError, 'no longer contains'):
             self.validate()
+        self.assertFalse(json.loads(self.journal.read_text())['registered'])
+
+    def test_fast_forward_of_stage_does_not_strand_the_release(self):
+        self.prepare()
+        # origin/stage moved on to a descendant of the released commit.
+        self.require_exact_remote_stage.return_value = 'd' * 40
+        self.require_released_remote_stage.return_value = 'd' * 40
+        self.validate()
+        self.require_released_remote_stage.assert_called_with(self.root, unittest.mock.ANY, self.sha)
+        self.assertTrue(json.loads(self.journal.read_text())['registered'])
 
     def test_live_drift_is_rejected_and_index_stays_pinned(self):
         self.prepare()
@@ -212,6 +225,96 @@ class ReleaseTests(unittest.TestCase):
                 release.atomic_json(self.journal, {'invalid': 'replacement'})
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertEqual(list(self.journal.parent.glob('.release-*')), [])
+
+
+    # Superseding a pending release that reached Nomad but cannot finish.
+
+    def pending_release(self):
+        """A registered journal of an earlier release in another workspace."""
+        other = self.root / 'older-workspace'
+        journal = other / '.stage-receipts/frontend-pending.json'
+        pending = self.current.to_mapping()
+        pending['source']['git_sha'] = 'e' * 40
+        pending['jobspec']['git_sha'] = 'e' * 40
+        pending['nomad']['job_version'] += 1
+        pending['nomad']['job_modify_index'] += 50
+        lease = self.lease.to_mapping()
+        lease['candidate_sha'] = lease['origin_stage_sha'] = 'e' * 40
+        release.atomic_json(journal, {'schema_version': 1, 'lease': lease,
+                                      'manifest': self.original.to_mapping(),
+                                      'deployment': pending, 'registered': True})
+        return journal, self.state.component_from_mapping(pending)
+
+    def superseding_lease(self, superseded):
+        lease = self.guard.StageLease(
+            'frontend', self.sha, self.sha, self.current.canonical_sha256(),
+            superseded.nomad.job_modify_index, 'b' * 64,
+            superseded_deployment_sha256=superseded.canonical_sha256())
+        release.atomic_json(self.lease_path, lease.to_mapping())
+        return lease
+
+    def test_supersede_baseline_writes_the_pending_live_identity(self):
+        journal, superseded = self.pending_release()
+        baseline = self.root / 'baseline.json'
+        self.call('supersede-baseline', journal, baseline)
+        self.assertEqual(json.loads(baseline.read_text()), superseded.to_mapping())
+        self.require_live_identity.assert_called_with(
+            superseded, self.root, unittest.mock.ANY, component='frontend')
+
+    def test_supersede_baseline_refuses_its_own_journal_and_other_records(self):
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, 'its own journal'):
+            self.call('supersede-baseline', self.journal, self.root / 'baseline.json')
+        journal, _superseded = self.pending_release()
+        changed = self.original.to_mapping()
+        changed['components']['frontend']['verification']['verified_at'] = '2026-01-01T00:00:00Z'
+        self.manifest_path.write_text(self.state.StageManifest.from_mapping(changed).dump())
+        with self.assertRaisesRegex(ValueError, 'another frontend record'):
+            self.call('supersede-baseline', journal, self.root / 'baseline.json')
+
+    def test_superseding_release_prepares_over_the_pending_one_and_retires_it(self):
+        journal, superseded = self.pending_release()
+        baseline = self.root / 'baseline.json'
+        self.call('supersede-baseline', journal, baseline)
+        self.superseding_lease(superseded)
+        self.call('prepare', self.lease_path, self.current.image.reference,
+                  self.current.image.digest, self.current.jobspec.blob_sha256, baseline, journal)
+        data = json.loads(self.journal.read_text())
+        self.assertEqual(data['superseded'], superseded.to_mapping())
+        self.assertEqual(data['deployment']['nomad']['job_version'], superseded.nomad.job_version + 1)
+        self.assertEqual(data['lease']['superseded_deployment_sha256'], superseded.canonical_sha256())
+        self.assertFalse(journal.exists())
+        self.assertTrue(journal.with_name('frontend-superseded.json').exists())
+
+        self.live.job_version = superseded.nomad.job_version + 1
+        self.live.job_modify_index = superseded.nomad.job_modify_index + 10
+        self.validate()
+        self.recorded()
+        self.call('finish')
+        self.assertFalse(self.journal.exists())
+
+    def test_superseding_prepare_refuses_a_baseline_the_lease_does_not_name(self):
+        journal, superseded = self.pending_release()
+        baseline = self.root / 'baseline.json'
+        self.call('supersede-baseline', journal, baseline)
+        self.superseding_lease(superseded)
+        other = superseded.to_mapping()
+        other['image']['digest'] = 'sha256:' + 'f' * 64
+        other['image']['reference'] = other['image']['reference'].split('@')[0] + '@' + other['image']['digest']
+        release.atomic_json(baseline, other)
+        with self.assertRaisesRegex(ValueError, 'does not match the lease'):
+            self.call('prepare', self.lease_path, self.current.image.reference,
+                      self.current.image.digest, self.current.jobspec.blob_sha256, baseline, journal)
+        self.assertFalse(self.journal.exists())
+        self.assertTrue(journal.exists())
+
+    def test_plain_lease_refuses_supersede_arguments(self):
+        journal, _superseded = self.pending_release()
+        with self.assertRaisesRegex(ValueError, 'does not supersede'):
+            self.call('prepare', self.lease_path, self.current.image.reference,
+                      self.current.image.digest, self.current.jobspec.blob_sha256,
+                      self.root / 'baseline.json', journal)
+        self.assertTrue(journal.exists())
 
 
 if __name__ == '__main__':

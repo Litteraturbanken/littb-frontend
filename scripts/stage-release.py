@@ -3,6 +3,12 @@
 
 Never registers jobs or creates replacement leases. Only the immediate next job
 version can complete interrupted registration. Its observed index is then pinned.
+
+A new release may supersede a pending one whose job reached Nomad but which
+cannot finish (for example because its frozen live checks no longer pass):
+supersede-baseline turns the pending journal into the live deployment identity
+the new lease is taken over, and prepare retires the pending journal as
+frontend-superseded.json once the new journal is durable.
 """
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -39,6 +45,48 @@ def load_adapter(infra):
     return stage_guard, stage_state
 
 
+JOURNAL_KEYS = {'schema_version', 'lease', 'manifest', 'deployment', 'registered'}
+
+
+def load_journal(path):
+    journal = json.loads(path.read_text())
+    if (not JOURNAL_KEYS <= set(journal) or not set(journal) <= JOURNAL_KEYS | {'superseded'}
+            or journal['schema_version'] != 1):
+        raise ValueError(f'Invalid release journal: {path}')
+    return journal
+
+
+def registered_deployment(journal, guard, state, repository, runner):
+    """The journal's deployment with its live index once it reached Nomad."""
+    lease = guard.StageLease.from_mapping(journal['lease'])
+    deployment = state.component_from_mapping(journal['deployment'])
+    if journal['registered']:
+        return deployment
+    live = guard.inspect_live_identity(deployment, repository, runner, component='frontend')
+    if (live.job_version != deployment.nomad.job_version
+            or live.job_modify_index <= lease.live_job_modify_index):
+        raise ValueError('Expected immediate next Nomad version; release was not registered or job drifted')
+    mapping = journal['deployment']
+    mapping['nomad']['job_modify_index'] = live.job_modify_index
+    return state.component_from_mapping(mapping)
+
+
+def supersede_baseline(args, guard, state, repository, runner, manifest):
+    """Write the live identity of a pending release that a new release replaces."""
+    pending_path, output_path = Path(args[0]).resolve(), Path(args[1])
+    if pending_path.name != 'frontend-pending.json' or pending_path.parent.name != '.stage-receipts':
+        raise ValueError('Supersede needs a pending frontend release journal')
+    if pending_path.parent.parent == repository:
+        raise ValueError('A release cannot supersede its own journal')
+    journal = load_journal(pending_path)
+    leased_over = state.StageManifest.from_mapping(journal['manifest']).components['frontend']
+    if leased_over != manifest.components['frontend']:
+        raise ValueError('Pending release was leased against another frontend record; reconcile it first')
+    deployment = registered_deployment(journal, guard, state, repository, runner)
+    guard.require_live_identity(deployment, repository, runner, component='frontend')
+    atomic_json(output_path, deployment.to_mapping())
+
+
 def main(argv):
     action, repository, infra, *args = argv
     repository, infra = Path(repository).resolve(), Path(infra).resolve()
@@ -46,21 +94,41 @@ def main(argv):
     runner = guard.SubprocessRunner()
     path = repository / '.stage-receipts/frontend-pending.json'
     manifest = state.StageManifest.load(infra / 'environments/stage/deployments.yaml')
-    candidate = guard.require_exact_remote_stage(repository, runner)
+    if action == 'supersede-baseline':
+        guard.require_exact_remote_stage(repository, runner)
+        supersede_baseline(args, guard, state, repository, runner, manifest)
+        return
     if action == 'prepare':
+        candidate = guard.require_exact_remote_stage(repository, runner)
         if path.exists():
             raise ValueError('Pending Stage release exists; use deploy-stage.sh --resume')
-        lease_path, image, digest, jobspec_hash = args
+        lease_path, image, digest, jobspec_hash, *superseding = args
         lease = guard.StageLease.load(Path(lease_path))
         current = manifest.components['frontend']
         if (lease.candidate_sha != candidate or lease.origin_stage_sha != candidate
-                or lease.manifest_component_sha256 != current.canonical_sha256()
-                or lease.live_job_modify_index != current.nomad.job_modify_index):
+                or lease.manifest_component_sha256 != current.canonical_sha256()):
             raise ValueError('Original lease no longer matches Stage')
-        live = guard.require_live_identity(current, repository, runner, component='frontend')
+        superseded = superseded_journal = None
+        if lease.superseded_deployment_sha256 is None:
+            if superseding:
+                raise ValueError('Lease does not supersede a pending release')
+            base = current
+        else:
+            if len(superseding) != 2:
+                raise ValueError('Superseding lease needs the baseline and the pending journal')
+            baseline_path, superseded_journal = Path(superseding[0]), Path(superseding[1]).resolve()
+            superseded = state.component_from_mapping(json.loads(baseline_path.read_text()))
+            if superseded.canonical_sha256() != lease.superseded_deployment_sha256:
+                raise ValueError('Superseded release does not match the lease')
+            if not superseded_journal.exists():
+                raise ValueError('Superseded pending journal is gone')
+            base = superseded
+        if lease.live_job_modify_index != base.nomad.job_modify_index:
+            raise ValueError('Original lease no longer matches Stage')
+        live = guard.require_live_identity(base, repository, runner, component='frontend')
         if live.sha256() != lease.live_identity_sha256:
             raise ValueError('Original live identity changed')
-        deployment = current.to_mapping()
+        deployment = base.to_mapping()
         deployment['source']['git_sha'] = candidate
         deployment['image'] = {'reference': image, 'digest': digest}
         deployment['jobspec']['git_sha'] = candidate
@@ -69,18 +137,27 @@ def main(argv):
         deployment['nomad']['job_modify_index'] = 1
         deployment['verification']['verified_at'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
         state.component_from_mapping(deployment)
-        atomic_json(path, {'schema_version': 1, 'lease': asdict(lease),
-                          'manifest': manifest.to_mapping(), 'deployment': deployment,
-                          'registered': False})
+        journal = {'schema_version': 1, 'lease': lease.to_mapping(),
+                   'manifest': manifest.to_mapping(), 'deployment': deployment,
+                   'registered': False}
+        if superseded is not None:
+            journal['superseded'] = superseded.to_mapping()
+        atomic_json(path, journal)
+        if superseded_journal is not None:
+            # From here on the new journal owns Stage; the old one is history.
+            os.replace(superseded_journal, superseded_journal.with_name('frontend-superseded.json'))
         return
-    journal = json.loads(path.read_text())
-    if set(journal) != {'schema_version', 'lease', 'manifest', 'deployment', 'registered'} or journal['schema_version'] != 1:
-        raise ValueError('Invalid release journal')
+    journal = load_journal(path)
     lease = guard.StageLease.from_mapping(journal['lease'])
     original = state.StageManifest.from_mapping(journal['manifest'])
-    deployment = state.component_from_mapping(journal['deployment'])
-    if candidate != lease.candidate_sha or candidate != lease.origin_stage_sha:
+    # The release deploys its pinned commit; later fast-forward pushes to
+    # stage do not invalidate it, a rewind does.
+    guard.require_released_remote_stage(repository, runner, lease.candidate_sha)
+    if lease.candidate_sha != lease.origin_stage_sha:
         raise ValueError('Stage candidate changed since original lease')
+    deployment = (registered_deployment(journal, guard, state, repository, runner)
+                  if action == 'validate' else state.component_from_mapping(journal['deployment']))
+    journal['deployment'] = deployment.to_mapping()
     receipt = state.DeploymentReceipt.from_mapping({
         'schema_version': state.RECEIPT_SCHEMA_VERSION, 'component': 'frontend',
         'lease': journal['lease'], 'deployment': journal['deployment']})
@@ -90,13 +167,6 @@ def main(argv):
     already_recorded = manifest.to_mapping() == expected_recorded
     if manifest.to_mapping() != original.to_mapping() and not (journal['registered'] and already_recorded):
         raise ValueError('Stage manifest changed since original lease')
-    if not journal['registered']:
-        live = guard.inspect_live_identity(deployment, repository, runner, component='frontend')
-        if (live.job_version != deployment.nomad.job_version
-                or live.job_modify_index <= lease.live_job_modify_index):
-            raise ValueError('Expected immediate next Nomad version; release was not registered or job drifted')
-        journal['deployment']['nomad']['job_modify_index'] = live.job_modify_index
-        deployment = state.component_from_mapping(journal['deployment'])
     guard.require_live_identity(deployment, repository, runner, component='frontend')
     guard._require_identity_endpoint('frontend', deployment, repository, runner)
     for component, other in original.components.items():
