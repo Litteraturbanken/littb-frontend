@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 
 def atomic_json(path, value):
@@ -46,6 +47,28 @@ def load_adapter(infra):
 
 
 JOURNAL_KEYS = {'schema_version', 'lease', 'manifest', 'deployment', 'registered'}
+
+
+def wait_for_identity_endpoint(guard, deployment, repository, runner):
+    """Wait for the public route to serve the new release.
+
+    Nomad reports the allocation healthy before the ingress routes to it, so
+    the public identity endpoint can answer 502, or name the previous release,
+    for some seconds after rollout. Retry only the guard's own identity
+    errors, within STAGE_IDENTITY_TIMEOUT_SECONDS, and raise the last one.
+    """
+    timeout = int(os.environ.get('STAGE_IDENTITY_TIMEOUT_SECONDS', '120'))
+    poll = int(os.environ.get('STAGE_HEALTH_POLL_SECONDS', '2'))
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            guard._require_identity_endpoint('frontend', deployment, repository, runner)
+            return
+        except guard.StageReceiptError as error:
+            if time.monotonic() >= deadline:
+                raise
+            print(f'Waiting for the Stage identity endpoint: {error}', file=sys.stderr)
+            time.sleep(poll)
 
 
 def load_journal(path):
@@ -168,7 +191,7 @@ def main(argv):
     if manifest.to_mapping() != original.to_mapping() and not (journal['registered'] and already_recorded):
         raise ValueError('Stage manifest changed since original lease')
     guard.require_live_identity(deployment, repository, runner, component='frontend')
-    guard._require_identity_endpoint('frontend', deployment, repository, runner)
+    wait_for_identity_endpoint(guard, deployment, repository, runner)
     for component, other in original.components.items():
         if component != 'frontend':
             guard.require_live_identity(other, repository, runner, component=component)

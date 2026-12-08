@@ -81,6 +81,29 @@ class ReleaseTests(unittest.TestCase):
         self.validate()
         self.assertEqual(json.loads(self.journal.read_text()), data)
 
+    def test_validate_waits_for_the_public_route_to_serve_the_release(self):
+        self.prepare()
+        unreachable = self.guard.StageReceiptError('identity endpoint could not be verified')
+        self._require_identity_endpoint.side_effect = [unreachable, unreachable, None]
+        with patch.object(release.time, 'sleep') as sleep:
+            self.validate()
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self._require_identity_endpoint.call_count, 3)
+        self.assertTrue(json.loads(self.journal.read_text())['registered'])
+
+    def test_validate_gives_up_on_the_identity_endpoint_after_the_timeout(self):
+        self.prepare()
+        self._require_identity_endpoint.side_effect = self.guard.StageReceiptError(
+            'identity endpoint source does not match receipt')
+        clock = iter([0, 60, 121])
+        with patch.object(release.time, 'sleep'), \
+                patch.object(release.time, 'monotonic', side_effect=lambda: next(clock)), \
+                patch.dict(os.environ, {'STAGE_IDENTITY_TIMEOUT_SECONDS': '120'}):
+            with self.assertRaisesRegex(self.guard.StageReceiptError, 'does not match'):
+                self.validate()
+        self.assertEqual(self._require_identity_endpoint.call_count, 2)
+        self.assertFalse(json.loads(self.journal.read_text())['registered'])
+
     def test_new_deploy_cannot_overwrite_pending_release(self):
         self.prepare()
         before = self.journal.read_bytes()
