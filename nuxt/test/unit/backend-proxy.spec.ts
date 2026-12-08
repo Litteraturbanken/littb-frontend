@@ -26,6 +26,7 @@ type UpstreamReply = {
 }
 
 async function exerciseProxy(options: {
+  basePath?: string
   body?: Buffer
   headers?: Record<string, string>
   initializeObservability?: boolean
@@ -33,6 +34,7 @@ async function exerciseProxy(options: {
   path?: string
   query?: string
   reply?: UpstreamReply | ((request: UpstreamRequest) => UpstreamReply)
+  requestPath?: string
   root?: boolean
 }): Promise<{ request: UpstreamRequest, response: Response }> {
   let resolveRequest!: (request: UpstreamRequest) => void
@@ -65,7 +67,7 @@ async function exerciseProxy(options: {
   if (!upstreamAddress || typeof upstreamAddress === "string") {
     throw new Error("Expected upstream TCP server")
   }
-  const base = `http://127.0.0.1:${upstreamAddress.port}`
+  const base = `http://127.0.0.1:${upstreamAddress.port}${options.basePath ?? ""}`
 
   vi.stubGlobal("defineEventHandler", (handler: unknown) => handler)
   vi.stubGlobal("useRuntimeConfig", () => ({ libraryApiBase: base }))
@@ -94,8 +96,9 @@ async function exerciseProxy(options: {
 
   try {
     const response = await fetch(
-      `http://127.0.0.1:${proxyAddress.port}/public${options.query ?? ""}`,
+      `http://127.0.0.1:${proxyAddress.port}${options.requestPath ?? "/public"}${options.query ?? ""}`,
       {
+        redirect: "manual",
         method: options.method,
         headers: options.headers,
         body: options.body
@@ -641,6 +644,34 @@ describe("backend proxy trust boundary", () => {
     expect(response.headers.get("accept-ranges")).toBe("bytes")
     expect(response.headers.get("content-range")).toBe(expectedContentRange)
     expect((await response.arrayBuffer()).byteLength).toBe(expectedLength)
+  })
+
+  test.each([
+    { name: "absolute mount-root redirect", requestPath: "/api/v2", path: "v2",
+      location: (host: string) => `http://${host}/v2/`, expected: "/api/v2/" },
+    { name: "path-absolute redirect with query and fragment", requestPath: "/api/v2", path: "v2",
+      location: () => "/v2/?a=1#top", expected: "/api/v2/?a=1#top" },
+    { name: "relative redirect", requestPath: "/api/authors/x", path: "authors/x",
+      location: () => "y", expected: "/api/authors/y" },
+    { name: "redirect under a base path", requestPath: "/api/v2/docs", path: "docs", basePath: "/v2",
+      location: (host: string) => `http://${host}/v2/docs/`, expected: "/api/v2/docs/" },
+    { name: "redirect to the base itself", requestPath: "/api/v2/docs", path: "docs", basePath: "/v2",
+      location: () => "/v2", expected: "/api/v2/" },
+    { name: "same-origin redirect outside the base", requestPath: "/api/v2/docs", path: "docs", basePath: "/v2",
+      location: () => "/other", expected: "/other" },
+    { name: "root route redirect", requestPath: "/api/", root: true,
+      location: () => "/search", expected: "/api/search" }
+  ])("maps backend $name onto the public path", async ({ basePath, expected, location, path, requestPath, root }) => {
+    const { response } = await exerciseProxy({
+      basePath, method: "GET", path, requestPath, root,
+      reply: request => ({
+        status: 307,
+        headers: { location: location(request.headers.get("host") ?? "") },
+        body: ""
+      })
+    })
+    expect(response.status).toBe(307)
+    expect(response.headers.get("location")).toBe(expected)
   })
 
   test("returns cross-origin redirects without contacting or disclosing correlation to the target", async () => {

@@ -97,7 +97,46 @@ function outboundHeaders(event: H3Event, method: ProxyMethod): Headers {
   return headers
 }
 
-function forwardResponseMetadata(event: H3Event, response: Response): void {
+type RedirectMapping = {
+  backendBase: URL
+  publicPrefix: string
+}
+
+// Like nginx proxy_redirect: a redirect to a backend URL under the proxied base
+// becomes the same path under the public prefix, so the backend's internal
+// origin never reaches the browser. Other locations pass through unchanged.
+function publicLocation(location: string, target: string, mapping: RedirectMapping): string {
+  let resolved: URL
+  try {
+    resolved = new URL(location, target)
+  } catch {
+    return location
+  }
+  const basePath = mapping.backendBase.pathname.replace(/\/$/u, "")
+  if (resolved.origin !== mapping.backendBase.origin
+    || (resolved.pathname !== basePath && !resolved.pathname.startsWith(`${basePath}/`))) {
+    return location
+  }
+  const rest = resolved.pathname.slice(basePath.length)
+  return `${mapping.publicPrefix}${rest || "/"}${resolved.search}${resolved.hash}`
+}
+
+// The public prefix is the request path without the segments the route
+// forwards to the backend (none for the root route).
+function redirectMapping(event: H3Event, base: string, forwardedSegments: number): RedirectMapping {
+  const segments = getRequestURL(event).pathname.replace(/\/$/u, "").split("/")
+  return {
+    backendBase: new URL(base),
+    publicPrefix: segments.slice(0, segments.length - forwardedSegments).join("/")
+  }
+}
+
+function forwardResponseMetadata(
+  event: H3Event,
+  response: Response,
+  target: string,
+  mapping: RedirectMapping
+): void {
   setResponseStatus(event, response.status, response.statusText)
   // OPDS clients need the EPUB size, including on HEAD/range responses.
   // Only preserve it for unencoded EPUBs whose bytes pass through unchanged.
@@ -110,7 +149,12 @@ function forwardResponseMetadata(event: H3Event, response: Response): void {
 
   for (const name of responseHeaders) {
     const value = response.headers.get(name)
-    if (value !== null) setResponseHeader(event, name, value)
+    if (value === null) continue
+    setResponseHeader(
+      event,
+      name,
+      name === "location" ? publicLocation(value, target, mapping) : value
+    )
   }
 }
 
@@ -129,7 +173,8 @@ function abortOnDisconnect(event: H3Event, controller: AbortController): () => v
 
 async function proxyBackendTarget(
   event: H3Event,
-  target: string
+  target: string,
+  mapping: RedirectMapping
 ): Promise<void> {
   const method = event.method as ProxyMethod
   const controller = new AbortController()
@@ -144,7 +189,7 @@ async function proxyBackendTarget(
       redirect: "manual",
       signal: controller.signal
     })
-    forwardResponseMetadata(event, response)
+    forwardResponseMetadata(event, response, target, mapping)
     const responseBody = compressApiResponse(event, response)
     if (!responseBody) {
       event.node.res.end()
@@ -171,7 +216,7 @@ export async function proxyBackendRequest(
   assertProxyMethod(event, ["GET", "HEAD", "POST"])
   const safePath = safeBackendPath(path)
   const target = `${base.replace(/\/$/u, "")}/${safePath}${getRequestURL(event).search}`
-  await proxyBackendTarget(event, target)
+  await proxyBackendTarget(event, target, redirectMapping(event, base, safePath.split("/").length))
 }
 
 export async function proxyBackendRootRequest(
@@ -180,5 +225,5 @@ export async function proxyBackendRootRequest(
 ): Promise<void> {
   assertProxyMethod(event, ["GET", "HEAD", "POST"])
   const target = `${base.replace(/\/$/u, "")}/${getRequestURL(event).search}`
-  await proxyBackendTarget(event, target)
+  await proxyBackendTarget(event, target, redirectMapping(event, base, 0))
 }
