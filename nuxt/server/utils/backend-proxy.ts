@@ -214,8 +214,12 @@ export async function proxyBackendRequest(
   path: string | undefined
 ): Promise<void> {
   assertProxyMethod(event, ["GET", "HEAD", "POST"])
-  const safePath = safeBackendPath(path)
-  const target = `${base.replace(/\/$/u, "")}/${safePath}${getRequestURL(event).search}`
+  const safePath = safeBackendPath(path?.replace(/\/$/u, ""))
+  const url = getRequestURL(event)
+  // The router drops a trailing slash; keep it, since the backend tells
+  // /x and /x/ apart and would otherwise redirect /x/ back to itself.
+  const slash = url.pathname.endsWith("/") ? "/" : ""
+  const target = `${base.replace(/\/$/u, "")}/${safePath}${slash}${url.search}`
   await proxyBackendTarget(event, target, redirectMapping(event, base, safePath.split("/").length))
 }
 

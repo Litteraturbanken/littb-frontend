@@ -674,6 +674,15 @@ describe("backend proxy trust boundary", () => {
     expect(response.headers.get("location")).toBe(expected)
   })
 
+  test.each([
+    { requestPath: "/api/v2/", path: "v2", expected: "/v2/" },
+    { requestPath: "/api/list_all/", path: "list_all/", expected: "/list_all/" },
+    { requestPath: "/api/v2", path: "v2", expected: "/v2" }
+  ])("forwards $requestPath with its trailing slash as $expected", async ({ expected, path, requestPath }) => {
+    const { request } = await exerciseProxy({ method: "GET", path, requestPath, query: "?a=1" })
+    expect(request.url).toBe(`${expected}?a=1`)
+  })
+
   test("returns cross-origin redirects without contacting or disclosing correlation to the target", async () => {
     let targetContacted = false
     let targetHeaders: Headers | null = null
