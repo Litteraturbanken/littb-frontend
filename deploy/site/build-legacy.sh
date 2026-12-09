@@ -4,6 +4,10 @@
 # Run once per site; deploy/site/release.sh copies the image into every
 # release.
 #
+# Ran on 2026-12-09. The site directories were deleted from the webservers
+# afterwards, so the images pinned in legacy.env are now the only copy of
+# these files; to change them, build from those images instead.
+#
 #   deploy/site/build-legacy.sh live   # ~/sites/lb.se on lb-webserver-a
 #   deploy/site/build-legacy.sh red    # ~/sites/red.lb.se
 #
