@@ -1,7 +1,6 @@
 #!/bin/sh
+# Deploy the current dist/ (run the Vite build first) to Red
+# (red.litteraturbanken.se): builds the littb-site-red image and runs
+# jobs/littb-site-red.nomad. Pass --dry-run to build and push only.
 set -e
-
-for host in lb-apache lb-webserver-a; do
-    ssh "$host" 'find /home/johan/sites/red.lb.se -maxdepth 1 \( -name "*.html.gz" -o -name "*.html.br" \) -delete'
-    rsync --delete -r dist/* "$host":/home/johan/sites/red.lb.se
-done
+exec "$(dirname "$0")/deploy/site/release.sh" red "$@"

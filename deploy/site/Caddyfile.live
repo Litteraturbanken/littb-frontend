@@ -1,0 +1,46 @@
+# litteraturbanken.se: the AngularJS app's files.
+#
+# Reached only from the webservers (lb-infra config/caddy/webservers/Caddyfile)
+# through the edge-only ingress route littb-site-live.pub.lb.se. Every other
+# path (/api, /txt, /red, /bilder, /export, sitemaps, crawler routing) is
+# handled there and never gets here.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:{$PORT} {
+	root * /srv/site
+
+	# img.lb.se, txt.lb.se, img2.lb.se, pub.lb.se and tmp.litteraturbanken.se
+	# serve these files without the app fallback: a missing file is a 404.
+	@static_only header X-Littb-Static-Only 1
+	handle @static_only {
+		file_server
+	}
+
+	# Serve an .avif next to a .jpg when the browser accepts it (moved from
+	# the litteraturbanken.se block on the webservers).
+	map {header.Accept} {avif_suffix} {
+		~image/avif "avif"
+		default ""
+	}
+	@jpg path_regexp jpg (.*)\.(jpe?g)$
+	handle @jpg {
+		header Vary "Accept"
+		header Cache-Control "public, max-age=31536000"
+		try_files {re.jpg.1}.{avif_suffix} {path}
+		file_server {
+			precompressed gzip br
+		}
+	}
+
+	# Single-page app: any path that is not a file gets index.html.
+	handle {
+		try_files {path} {path}/index.html /index.html
+		file_server {
+			precompressed gzip br
+		}
+	}
+}

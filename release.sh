@@ -1,8 +1,6 @@
 #!/bin/sh
+# Deploy the current dist/ (run the Vite build first) to litteraturbanken.se:
+# builds the littb-site-live image and runs jobs/littb-site-live.nomad.
+# Pass --dry-run to build and push without registering the job.
 set -e
-
-for host in lb-apache lb-webserver-a; do
-    # Vite does not emit these, and stale precompressed HTML can mask a fresh deploy.
-    ssh "$host" "rm -f sites/lb.se/index.html.br sites/lb.se/index.html.gz"
-    rsync --delete -r dist/* "$host:sites/lb.se"
-done
+exec "$(dirname "$0")/deploy/site/release.sh" live "$@"
