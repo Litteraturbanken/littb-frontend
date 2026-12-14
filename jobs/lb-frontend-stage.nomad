@@ -176,8 +176,11 @@ job "lb-frontend-stage" {
         NUXT_PUBLIC_SVENSKA_READER_EMBED_ORIGIN = "https://stage.svenska.se"
         NUXT_OBSERVABILITY_ALLOWED_ORIGINS      = "https://stage.litteraturbanken.se,https://lb-frontend.pub.lb.se,https://red.litteraturbanken.se"
         NUXT_OBSERVABILITY_HMAC_SECRET          = "${secret.runtime.observability_hmac_secret}"
-        NUXT_API_BASE                           = "http://lb-backend-stage.service.consul:5003/v2"
-        NUXT_LIBRARY_API_BASE                   = "http://lb-backend-stage.service.consul:5003"
+        # The backend runs two replicas. http://<service>.internal is the Caddy on
+        # this node (lb-infra jobs/internal-proxy.nomad), which follows them in
+        # Consul and retries on the other one when a connection fails.
+        NUXT_API_BASE                           = "http://lb-backend-stage.internal/v2"
+        NUXT_LIBRARY_API_BASE                   = "http://lb-backend-stage.internal"
         NUXT_CONTENT_BASE                       = "http://127.0.0.1:${NOMAD_PORT_content}"
         PUBLIC_RESOURCE_ORIGIN                  = "https://stage.litteraturbanken.se"
       }

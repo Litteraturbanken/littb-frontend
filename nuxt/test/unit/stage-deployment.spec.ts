@@ -823,8 +823,8 @@ test("staging Nomad service exposes the digest-pinned Nuxt runtime through publi
   )
   expect(jobspec).not.toContain("NUXT_OBSERVABILITY_HMAC_SECRET_FILE")
   expect(jobspec).not.toContain("/secrets/lb_observability_hmac_secret")
-  expect(normalizedJobspec).toContain('NUXT_API_BASE = "http://lb-backend-stage.service.consul:5003/v2"')
-  expect(normalizedJobspec).toContain('NUXT_LIBRARY_API_BASE = "http://lb-backend-stage.service.consul:5003"')
+  expect(normalizedJobspec).toContain('NUXT_API_BASE = "http://lb-backend-stage.internal/v2"')
+  expect(normalizedJobspec).toContain('NUXT_LIBRARY_API_BASE = "http://lb-backend-stage.internal"')
   expect(environment.NUXT_CONTENT_BASE).toBe("http://127.0.0.1:${NOMAD_PORT_content}")
   expect(normalizedJobspec).toContain(
     'PUBLIC_RESOURCE_ORIGIN = "https://stage.litteraturbanken.se"'
