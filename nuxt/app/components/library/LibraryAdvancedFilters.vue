@@ -7,6 +7,7 @@ import type {
 import type { LibraryCategory, LibraryLanguage, LibraryMedia } from "~/lib/library/filter-options"
 import ChronologyRangeSlider from "../global/ChronologyRangeSlider.vue"
 import SearchMultiSelect from "../search/SearchMultiSelect.vue"
+import { authorNameMatchesQuery } from "~/lib/author-name-search"
 import SearchSingleSelect from "../search/SearchSingleSelect.vue"
 import WipeTransition from "../global/WipeTransition.vue"
 
@@ -164,6 +165,7 @@ function emitChronologyRange(endpoint: ChronologyEndpoint, value: string): void 
                 placeholder="Om ett författarskap"
                 searchable
                 internal-search
+                :match-option="authorNameMatchesQuery"
                 persistent-input-row
                 @update:model-value="emitAboutAuthors"
             />

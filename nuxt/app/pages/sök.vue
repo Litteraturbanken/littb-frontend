@@ -50,6 +50,7 @@ import {
   type TextSearchRouteState
 } from "~/lib/text-search"
 import { readerTargetUnavailableMessage } from "~/lib/reader-target"
+import { authorNameMatchesQuery } from "~/lib/author-name-search"
 
 type SearchWordView = Readonly<{ text: string, punct: boolean }>
 type SearchHitView = Readonly<{
@@ -1683,6 +1684,7 @@ v-for="item in [
               placeholder="Författarskap"
               searchable
               internal-search
+              :match-option="authorNameMatchesQuery"
               hide-selected
               @update:model-value="patchFilters({ authorIds: $event })"
             />
@@ -1745,6 +1747,7 @@ v-for="item in [
               placeholder="Om ett författarskap"
               searchable
               internal-search
+              :match-option="authorNameMatchesQuery"
               hide-selected
               @update:model-value="patchFilters({ aboutAuthorIds: $event })"
             />

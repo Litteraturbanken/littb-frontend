@@ -27,6 +27,8 @@ const props = withDefaults(defineProps<{
   accessibleName?: string
   searchable?: boolean
   internalSearch?: boolean
+  // Replaces the default case-insensitive substring match of internal search.
+  matchOption?: (label: string, query: string) => boolean
   loading?: boolean
   spaceAfterRemove?: boolean
   persistentInputRow?: boolean
@@ -41,6 +43,7 @@ const props = withDefaults(defineProps<{
   accessibleName: undefined,
   searchable: false,
   internalSearch: false,
+  matchOption: undefined,
   loading: false,
   spaceAfterRemove: true,
   persistentInputRow: false,
@@ -88,7 +91,9 @@ const groups = computed(() => {
   return source.map(group => {
     let options = group.options.filter(option => (
       (!props.hideSelected || !selectedValues.value.includes(option.value))
-      && (!search || option.label.toLowerCase().includes(search))
+      && (!search || (props.matchOption
+        ? props.matchOption(option.label, search)
+        : option.label.toLowerCase().includes(search)))
     ))
     if (search) options = options.toSorted((a, b) => a.label.length - b.label.length)
     return { label: group.label, options }

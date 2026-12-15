@@ -422,6 +422,14 @@
         background: transparent !important;
     }
 
+    // Legacy select2 nested grouped options under their heading (heading
+    // text at 16px, options at 24px), so the hierarchy reads at a glance.
+    .multiselect__content:has(.select2-results__group)
+        .multiselect__element:not(:has(.select2-results__group))
+        .multiselect__option {
+        padding-left: 24px;
+    }
+
     .multiselect__option--highlight::after {
         display: none;
     }
