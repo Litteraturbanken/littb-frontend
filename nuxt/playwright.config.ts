@@ -173,7 +173,7 @@ export function createPlaywrightConfig({
     },
     {
       name: "webkit-reader-faksimil",
-      testMatch: /e2e\/reader-faksimil-webkit\.behavior\.spec\.ts/,
+      testMatch: /e2e\/reader-(faksimil-webkit|modal-blur-stability)\.behavior\.spec\.ts/,
       use: {
         ...devices["Desktop Safari"],
         viewport: { width: 1440, height: 1000 }
