@@ -2,7 +2,8 @@ import { describe, expect, test, vi } from "vitest"
 import { DomUtils, parseDocument } from "htmlparser2"
 import { createCommentVNode, Fragment, h } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { fetchReaderPageHtml, normalizeReaderPageHtml } from "../../server/utils/reader-source"
+import { fetchReaderPageHtml } from "../../server/utils/reader-source"
+import { normalizeReaderPageHtml } from "../../shared/utils/reader-etext-html"
 
 const publishedTitlePage = '<div class="pname" pname="3"><div class="title">Fadershuset</div><div class="tryckortssida _div1"/></div>'
 
