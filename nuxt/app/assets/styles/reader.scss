@@ -687,9 +687,16 @@
         padding: 0;
         position: fixed;
         transform: translateX(-50%);
+        transition: transform 300ms ease;
         width: 44px;
         z-index: 251;
 
+        // Pointer users bring the bar back by clicking the page, as on the
+        // Angular site, so the show control stays below the viewport edge
+        // until keyboard focus reaches it.
+        &:not(:focus-visible) {
+            transform: translate(-50%, 100%);
+        }
     }
 
     .leftCover,
@@ -935,6 +942,43 @@
                 line-height: 20px;
             }
         }
+    }
+}
+
+// The self-hosted FontAwesome subset has no angle-up/angle-down glyphs, so
+// the toolbar visibility chevrons turn the angle-left glyph instead.
+.reader-focus-layer .focus-chevron-up,
+.reader-focus-layer .focus-chevron-down {
+    display: inline-block;
+}
+
+.reader-focus-layer .focus-chevron-up {
+    transform: rotate(90deg);
+}
+
+.reader-focus-layer .focus-chevron-down {
+    transform: rotate(-90deg);
+}
+
+// Angular slid the bar 100px down while fading it out (ng-hide, 300ms).
+.reader-focus-layer .bottomBar {
+    &.reader-focus-bar-enter-active,
+    &.reader-focus-bar-leave-active {
+        transition: opacity 300ms ease, transform 300ms ease;
+    }
+
+    &.reader-focus-bar-enter-from,
+    &.reader-focus-bar-leave-to {
+        opacity: 0;
+        transform: translate(-50%, 100px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reader-focus-layer .focus-bar-toggle,
+    .reader-focus-layer .bottomBar.reader-focus-bar-enter-active,
+    .reader-focus-layer .bottomBar.reader-focus-bar-leave-active {
+        transition: none;
     }
 }
 
