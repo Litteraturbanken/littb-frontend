@@ -560,9 +560,13 @@
         box-sizing: border-box;
         display: list-item;
         width: 100%;
-        height: 31.1875px;
+        // Long labels ("Kungl. Samfundet för utgivande av handskrifter") wrap
+        // inside the menu instead of widening it into a horizontal scroll.
+        height: auto;
         min-height: 31.1875px;
         padding: 6px 6px 6px 24px;
+        white-space: normal;
+        overflow-wrap: anywhere;
         margin-left: 0;
         list-style: none;
         color: #333;
