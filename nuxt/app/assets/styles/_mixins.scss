@@ -14,6 +14,10 @@ $mainview-width : $page-width - $main-menu-width - $left-area-width;
 
 $content-top-margin : 1em;
 
+// Production stacks the reader's navigation, page and sidebar only on phones
+// (app/styles/_mobile.scss: max-device-width 568px).
+$reader-stacked-max-width : 568px;
+
 @mixin small-caps {
     font-family: "Requiem En Dash", "Requiem Text SC A", "Requiem Text SC B", "Requiem Unicode Fallback";
     text-transform: lowercase !important;

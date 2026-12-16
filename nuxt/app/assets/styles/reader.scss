@@ -575,7 +575,9 @@
     opacity: 0.8;
 }
 
-@media (max-width: 767px) {
+// Beside the navigation the reader keeps its production widths; only the
+// stacked phone layout lets the page and the sidebar use the full width.
+@media (max-width: $reader-stacked-max-width), (max-device-width: $reader-stacked-max-width) {
     .page-reading {
         .reader-facsimile-rotation-controls {
             display: none;

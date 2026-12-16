@@ -1,45 +1,19 @@
+@use "mixins" as *;
+
 .site-menu-toggle {
     display: none;
 }
 
-// The homepage retains the production layout at every viewport width.
-@media (max-width: 1023px) {
-    body.page-presentation #mainview .content {
-        box-sizing: border-box;
-        width: 100%;
-        max-width: 100%;
-    }
-
-    html:has(body:not(.page-start) .site-shell) {
-        background-color: white;
-    }
-
-    body:not(.page-start):has(.site-shell) {
-        background-color: white;
-        // Preserve the route artwork above the white body background.
-        background-image: inherit;
-        background-position: inherit;
-        background-size: inherit;
-        background-repeat: inherit;
-        background-attachment: inherit;
-    }
-
-    body.page-dramaweb:has(.site-shell) {
-        background-repeat: no-repeat;
-    }
-
-    // The legacy device stylesheet suppresses these route backgrounds.
-    body:is(.page-search, .page-authorInfo):has(.site-shell) {
-        background-image: inherit !important;
-    }
-
-    body.page-reading:has(.site-shell) {
+// The stacked shell: the navigation above the page, the page full width.
+// $pages selects the body classes it applies to.
+@mixin stacked-site-shell($pages) {
+    html:has(body#{$pages} .site-shell) {
         background-color: white;
     }
 
     // With viewport-fit=cover, the header paints the area behind the notch.
     // Keep its controls and page content inside the device's safe insets.
-    body:not(.page-start):has(.site-shell) {
+    body#{$pages}:has(.site-shell) {
         --site-inset-left: max(16px, env(safe-area-inset-left, 0px));
         --site-inset-right: max(16px, env(safe-area-inset-right, 0px));
         display: block;
@@ -48,7 +22,7 @@
         padding: 0 var(--site-inset-right) max(24px, env(safe-area-inset-bottom, 0px)) var(--site-inset-left);
     }
 
-    body:not(.page-start) #leftCorridor.site-navigation {
+    body#{$pages} #leftCorridor.site-navigation {
         display: block;
         width: 225px;
         max-width: 100%;
@@ -78,16 +52,60 @@
         }
     }
 
-    // Override the legacy phone stylesheet's black library navigation links.
-    body:is(.page-library, .page-epub) #leftCorridor.site-navigation .mainnav a:not(:hover, :active) {
-        color: white;
+    body#{$pages}:has(.site-shell) {
+        background-color: white;
+        // Preserve the route artwork above the white body background.
+        background-image: inherit;
+        background-position: inherit;
+        background-size: inherit;
+        background-repeat: inherit;
+        background-attachment: inherit;
     }
 
-    body:not(.page-start) .site-shell > #mainview {
+    body#{$pages} .site-shell > #mainview {
         display: block;
         width: 100%;
         min-width: 0;
         margin-top: 0;
+    }
+}
+
+// The homepage retains the production layout at every viewport width.
+// The reader stacks only on phones, like production (see below).
+@media (max-width: 1023px) {
+    body.page-presentation #mainview .content {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 100%;
+    }
+
+    @include stacked-site-shell(":not(.page-start, .page-reading)");
+
+    body.page-dramaweb:has(.site-shell) {
+        background-repeat: no-repeat;
+    }
+
+    // The legacy device stylesheet suppresses these route backgrounds.
+    body:is(.page-search, .page-authorInfo):has(.site-shell) {
+        background-image: inherit !important;
+    }
+
+    // Override the legacy phone stylesheet's black library navigation links.
+    body:is(.page-library, .page-epub) #leftCorridor.site-navigation .mainnav a:not(:hover, :active) {
+        color: white;
+    }
+}
+
+// Production keeps the reader beside its navigation and sidebar at every
+// window width, scrolling the page sideways when the window is narrower than
+// the three columns. Only phones (device width up to 568px,
+// app/styles/_mobile.scss) stack them. Stack narrow windows too, where the
+// three columns would leave almost nothing of the page in view.
+@media (max-width: $reader-stacked-max-width), (max-device-width: $reader-stacked-max-width) {
+    @include stacked-site-shell(".page-reading");
+
+    body.page-reading:has(.site-shell) {
+        background-color: white;
     }
 
     // The reading area owns horizontal scrolling on narrow screens.
