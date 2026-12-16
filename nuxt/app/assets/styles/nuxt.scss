@@ -987,7 +987,6 @@
 @media (min-width: 768px) {
     [data-library-advanced-panel] .filter_select:not([data-library-about-authors])
         .multiselect:not(.multiselect--active) input.search-multiselect__input-row {
-        top: -1.5px;
         z-index: 1;
     }
 
@@ -1008,20 +1007,41 @@
         .multiselect:has(.select2-selection__choice),
         .multiselect:has(.select2-selection__choice) .multiselect__tags {
             height: auto;
+            min-height: 0;
         }
 
         .multiselect:not(.multiselect--active):has(input.search-multiselect__input-row)::after {
             top: 17.09375px;
         }
 
+        // Selecting an option must not move the row: the in-flow input keeps
+        // the 1.5px offset of the chip-less (absolutely positioned) input,
+        // and its overhang below the 32px row is cancelled.
         .multiselect__input {
             align-self: flex-start;
             margin-top: 1.5px !important;
+            margin-bottom: -0.6875px !important;
         }
 
+        &[data-library-about-authors]
+            .multiselect--active:has(.select2-selection__choice)
+            .search-multiselect__native-search {
+            margin-top: 1.5px !important;
+            margin-bottom: -0.6875px !important;
+        }
+
+        // Centre the 25.1875px chips on the input (1.5px + 31.1875px / 2)
+        // without letting a single chip row grow taller than the input row.
         .multiselect__tags-wrap {
             max-width: max(200px, calc(100cqw - 358px));
             flex-wrap: wrap;
+            align-self: flex-start;
+            row-gap: 4.5px;
+        }
+
+        .multiselect__tags-wrap > .select2-selection__choice {
+            margin-top: 4.5px;
+            margin-bottom: 0;
         }
 
         .select2-selection__choice {
