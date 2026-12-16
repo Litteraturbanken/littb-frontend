@@ -2530,7 +2530,7 @@ watch(readerRequestIdentity, () => {
                 />
                 <span
                   v-if="sliderDraftIndex !== null"
-                  class="rz-bubble rz-model-value text-base"
+                  class="rz-bubble rz-model-value"
                   :style="sliderBubbleStyles"
                   aria-hidden="true"
                 >{{ sliderPageName(sliderDraftIndex) }}</span>
