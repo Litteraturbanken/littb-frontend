@@ -518,7 +518,8 @@
             .rz-bubble.rz-model-value {
                 line-height: 1.2;
                 padding: 1px 3px;
-                top: -34px;
+                // Legacy angularjs-slider placement: bubble bottom 6px above the pointer.
+                top: -38px;
                 transform: translateX(-50%);
             }
 

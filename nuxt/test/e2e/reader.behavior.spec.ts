@@ -5386,16 +5386,20 @@ test("page-position slider previews pointer input and commits exactly once on re
   const bubble = page.locator(".reader-context .rz-bubble.rz-model-value")
   await expect(bubble).toHaveText("-1")
   await expect(bubble).toHaveCSS("opacity", "1")
-  await expect(bubble).toHaveCSS("font-size", "16px")
+  // Like the legacy angularjs-slider bubble, the page name inherits the reader
+  // text size (20px on litteraturbanken.se) instead of a smaller fixed size.
+  await expect(bubble).toHaveCSS("font-size", "20px")
+  await expect(bubble).toHaveCSS("line-height", "24px")
   const [bubbleBox, sliderBox] = await Promise.all([bubble.boundingBox(), slider.boundingBox()])
   expect(bubbleBox).not.toBeNull()
   expect(sliderBox).not.toBeNull()
-  expect(bubbleBox!.y + bubbleBox!.height).toBeLessThan(sliderBox!.y)
-  const pointerCenter = await page.locator(".reader-context .rz-pointer").evaluate(pointer => {
+  expect(bubbleBox!.y + bubbleBox!.height).toBeLessThanOrEqual(sliderBox!.y)
+  const pointerBox = await page.locator(".reader-context .rz-pointer").evaluate(pointer => {
     const box = pointer.getBoundingClientRect()
-    return box.left + box.width / 2
+    return { center: box.left + box.width / 2, top: box.top }
   })
-  expect(bubbleBox!.x + bubbleBox!.width / 2).toBeCloseTo(pointerCenter, 0)
+  expect(bubbleBox!.x + bubbleBox!.width / 2).toBeCloseTo(pointerBox.center, 0)
+  expect(pointerBox.top - (bubbleBox!.y + bubbleBox!.height)).toBeCloseTo(6, 0)
   await expect(page).toHaveURL(initialBrowserPath)
   expect(await historyMutationCounts(page)).toEqual({ pushState: 0, replaceState: 0 })
   expect(await readerRequests(request)).toEqual([])
