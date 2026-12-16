@@ -691,8 +691,25 @@ watch(
   { immediate: true }
 )
 onBeforeUnmount(() => etextHtmlController?.abort())
+// While a projected page's content loads, keep showing the page that was on
+// screen. retainedReader is the last Reader API page (often the first page
+// opened), so falling back to it would flash that page between two others.
+const lastProjectedEtextReader = shallowRef<{ owner: string, reader: ReaderEtextPage } | null>(null)
+watch(projectedEtextReader, projected => {
+  if (projected) {
+    lastProjectedEtextReader.value = { owner: sourceInfoRequestIdentity.value, reader: projected }
+  }
+}, { immediate: true })
+watch(data, current => {
+  if (current?.status === "success" && current.identity === readerRequestIdentity.value) {
+    lastProjectedEtextReader.value = null
+  }
+})
 const readerPage = computed(() => {
-  const retained = retainedReader.value
+  const lastProjected = lastProjectedEtextReader.value
+  const retained = lastProjected?.owner === sourceInfoRequestIdentity.value
+    ? lastProjected.reader
+    : retainedReader.value
   return projectedFacsimileReader.value ?? projectedEtextReader.value ?? currentReader.value ?? (
     !missingReader.value
       && retainedReaderOwner.value === sourceInfoRequestIdentity.value

@@ -5619,6 +5619,86 @@ test("etext page turns fetch only the page fragment, never the work metadata aga
   expect(problems).toEqual([])
 })
 
+test("a delayed etext page turn keeps the previous page until the new one swaps in", async ({
+  page
+}) => {
+  const problems = captureBrowserProblems(page)
+  await page.goto(
+    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlasParts/sida/-4/etext",
+    { waitUntil: "networkidle" }
+  )
+  const etext = page.locator(".reader_main .etext.txt")
+  const nextPage = page.locator(".reader-navigation").getByRole("link", { name: "Nästa sida" })
+  // The first turn is projected from the page opened through the Reader API.
+  await nextPage.click()
+  await expect(etext).toContainText("DELAD SIDA -3")
+
+  let releaseFragment!: () => void
+  const release = new Promise<void>(resolve => { releaseFragment = resolve })
+  let markFragmentRequested!: () => void
+  const fragmentRequested = new Promise<void>(resolve => { markFragmentRequested = resolve })
+  await page.route("**/txt/lb-reader-doktor-glas-parts/res_00003.html*", async route => {
+    markFragmentRequested()
+    await release
+    await route.continue().catch(() => undefined)
+  })
+  await page.evaluate(() => {
+    const state = window as typeof window & { __shownReader?: Record<string, string>[] }
+    const shown: Record<string, string>[] = []
+    state.__shownReader = shown
+    const text = (selector: string) => document.querySelector(selector)?.textContent
+      ?.replace(/\s+/gu, " ").trim() ?? "<none>"
+    const record = () => {
+      const snapshot = {
+        etext: text(".reader_main .etext.txt"),
+        part: text(".reader-context .current_part"),
+        position: text(".reader-page-position"),
+        slider: document.querySelector<HTMLInputElement>(".reader-slider-input")?.value ?? "<none>",
+        title: document.title
+      }
+      const previous = shown.at(-1)
+      if (!previous || Object.entries(snapshot).some(([key, value]) => previous[key] !== value)) {
+        shown.push(snapshot)
+      }
+    }
+    new MutationObserver(record).observe(document.documentElement, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      characterData: true
+    })
+    const sample = () => { record(); requestAnimationFrame(sample) }
+    sample()
+  })
+
+  await nextPage.click()
+  await fragmentRequested
+  await expect(page).toHaveURL(/\/sida\/-2\/etext$/u)
+  await page.waitForTimeout(300)
+  releaseFragment()
+  await expect(etext).toContainText("DOKTOR GLAS")
+  await expect(page).toHaveTitle(/sida -2 etext/u)
+  await page.waitForTimeout(100)
+
+  const shown = await page.evaluate(() =>
+    (window as typeof window & { __shownReader?: Record<string, string>[] }).__shownReader ?? [])
+  const first = shown[0]!
+  const last = shown.at(-1)!
+  expect(first.etext).toContain("DELAD SIDA -3")
+  expect(first.title).toContain("sida -3 etext")
+  expect(last.etext).toContain("DOKTOR GLAS")
+  // Page text and page-derived chrome go straight from the old page to the
+  // new one: never through the first opened page (-4), an empty state or a
+  // value that belongs to neither page.
+  for (const field of ["etext", "part", "position", "slider", "title"]) {
+    const values = shown.map(snapshot => snapshot[field])
+    const transitions = values.filter((value, index) => index === 0 || values[index - 1] !== value)
+    expect(transitions, `${field}: ${JSON.stringify(transitions)}`)
+      .toEqual(first[field] === last[field] ? [first[field]] : [first[field], last[field]])
+  }
+  expect(problems).toEqual([])
+})
+
 test("rapid page intents push every draft route and load only page fragments", async ({
   page,
   request
