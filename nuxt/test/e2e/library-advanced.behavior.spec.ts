@@ -1346,7 +1346,10 @@ test("advanced controls wipe and fade, survive rapid reversal, and leave dropdow
     })
   })
   expect(openingAnimations).toBeGreaterThan(0)
-  await expect.poll(() => panel.evaluate(element => getComputedStyle(element).overflow)).toBe("visible")
+  // The wipe clips with clip-path, so overflow stays visible while it runs; wait
+  // for the animation itself to end before taking the resting height.
+  await expect.poll(() => panel.evaluate(element => element.getAnimations().length)).toBe(0)
+  await expect(panel).toHaveCSS("overflow", "visible")
   const restingHeight = await panel.evaluate(element => element.getBoundingClientRect().height)
   await toggle.click()
   await expect.poll(() => panel.evaluate(element => element.inert)).toBe(true)

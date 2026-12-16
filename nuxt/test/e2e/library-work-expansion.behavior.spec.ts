@@ -77,6 +77,43 @@ for (const mode of ["works", "latest"]) {
   })
 }
 
+test("work links open without clipping their markers or moving the next row at the end", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.goto("/bibliotek?visa=works&filter=latest-actions", { waitUntil: "networkidle" })
+  await page.locator('[data-library-mounted="true"]').waitFor({ state: "attached" })
+  const row = page.locator("[data-library-work-row]").first()
+  const toggle = row.locator("[data-library-work-toggle]")
+  const frames = await toggle.evaluate(element => new Promise<Array<{
+    animating: boolean, nextTop: number, overflowX: string, clipPath: string
+  }>>(resolve => {
+    const panel = document.getElementById(element.getAttribute("aria-controls")!)!
+    const next = element.closest("[data-library-work-row]")!.nextElementSibling ?? document.body
+    const samples: Array<{ animating: boolean, nextTop: number, overflowX: string, clipPath: string }> = []
+    let settled = 0
+    const sample = () => {
+      const style = getComputedStyle(panel)
+      const animating = panel.getAnimations().length > 0
+      samples.push({ animating, nextTop: next.getBoundingClientRect().top, overflowX: style.overflowX, clipPath: style.clipPath })
+      if (!animating && samples.some(frame => frame.animating) && ++settled > 3) resolve(samples)
+      else requestAnimationFrame(sample)
+    }
+    ;(element as HTMLElement).click()
+    requestAnimationFrame(sample)
+  }))
+  const animated = frames.filter(frame => frame.animating)
+  expect(animated.length).toBeGreaterThan(1)
+  // The wipe clips only vertically, so the hanging "*" markers stay whole.
+  for (const frame of animated) {
+    expect(frame.overflowX).toBe("visible")
+    expect(frame.clipPath).toMatch(/^inset\(0px -/u)
+  }
+  // The rows below glide to their resting place instead of jumping once the
+  // list's top margin stops being contained by the animating panel.
+  const firstResting = frames.findIndex((frame, index) => index > 0 && !frame.animating && frames[index - 1]!.animating)
+  expect(frames[firstResting]!.nextTop - frames[firstResting - 1]!.nextTop).toBeLessThan(2)
+  expect(frames.at(-1)!.nextTop).toBeCloseTo(frames[firstResting]!.nextTop, 1)
+})
+
 test("older latest responses retain their existing safe navigation", async ({ page }) => {
   await page.goto("/bibliotek?visa=latest", { waitUntil: "networkidle" })
   const row = page.locator("[data-library-latest-row]").first()
