@@ -2992,17 +2992,23 @@ test("Reader sidebar reveals one delayed text-only tooltip only for a distinct f
   expect(problems).toEqual([])
 })
 
-// Production scrolls the side-by-side reader into view above 768px.
-for (const width of [390, 768, 769, 1023, 1024, 1280]) {
+// Production scrolls the side-by-side reader into view: sideways above 768px,
+// its page to the window's top at 768px or narrower. The stacked phone layout
+// (568px or narrower, or a phone's device width) keeps user scroll control.
+for (const width of [390, 600, 768, 769, 1023, 1024, 1280]) {
   test(`reader initial autoscroll follows the production breakpoint at ${width}px`, async ({
     isMobile,
     page
   }) => {
     await page.setViewportSize({ width, height: 670 })
     await page.goto(readerPath, { waitUntil: "networkidle" })
-    if (width <= 768) {
+    if (width <= 768 && !isMobile && width > 568) {
+      await expect.poll(() => page.locator(".reader_main").evaluate(
+        element => Math.round(element.getBoundingClientRect().top)
+      )).toBe(0)
+      expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 40])
+    } else if (width <= 768) {
       expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0])
-      // The side-by-side page at 768px is shorter than the stacked one.
       const userScroll = await page.evaluate(() => Math.min(
         200,
         document.documentElement.scrollHeight - window.innerHeight

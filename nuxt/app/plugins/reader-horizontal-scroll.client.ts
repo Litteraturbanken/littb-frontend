@@ -85,11 +85,18 @@ export default defineNuxtPlugin({
     const readyRoutes = new Set<string>()
     let initialReaderPositioned = false
     let readyResultsRoute: string | null = null
-    // Like production (reading_controller.js), wider windows scroll the
-    // side-by-side reader into view; narrow screens keep user scroll control.
-    const initialPosition = () => window.innerWidth > 768
-      ? { left: 1000, top: 0 }
-      : false as const
+    // Like production (reading_controller.js): wider windows scroll the
+    // side-by-side reader into view sideways, narrower ones scroll its page to
+    // the top of the window, past the body padding and #mainview margin (40px
+    // of blank page that otherwise shows as a white strip above the reader's
+    // modals). The stacked phone layout (reader.scss) keeps user scroll control.
+    const stackedReader = window.matchMedia("(max-width: 568px), (max-device-width: 568px)")
+    const initialPosition = () => {
+      if (window.innerWidth > 768) return { left: 1000, top: 0 }
+      const page = document.querySelector(".reader_main")
+      if (stackedReader.matches || !page) return false as const
+      return { left: 0, top: page.getBoundingClientRect().top + window.scrollY }
+    }
 
     router.beforeEach((to, from) => {
       readyResultsRoute = null
