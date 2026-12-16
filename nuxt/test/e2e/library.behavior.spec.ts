@@ -1754,6 +1754,29 @@ test("nedladdning selects visible source works and posts the exact chosen export
   })
 })
 
+test("nedladdning truncates long selected work titles instead of scrolling sideways", async ({
+  page,
+  request
+}) => {
+  await reset(request)
+  await page.goto("/bibliotek?avancerat=1&nedladdning=1", { waitUntil: "networkidle" })
+  await page.locator("[data-library-select-visible]").click()
+  const selectedWork = page.locator("[data-library-selected-work]").first()
+  await expect(selectedWork).toHaveAttribute("title", /\S/)
+
+  const layout = await selectedWork.evaluate((button) => {
+    button.append(" Ett mycket långt verksnamn som inte får plats i rutan för valda verk")
+    const panel = button.closest(".dl") as HTMLElement
+    return {
+      panelOverflow: panel.scrollWidth - panel.clientWidth,
+      buttonTruncated: button.scrollWidth > button.clientWidth,
+      buttonWithinPanel: button.getBoundingClientRect().right
+        <= panel.getBoundingClientRect().right
+    }
+  })
+  expect(layout).toEqual({ panelOverflow: 0, buttonTruncated: true, buttonWithinPanel: true })
+})
+
 test("nedladdning preserves a search typed before its debounce settles", async ({
   page,
   request
