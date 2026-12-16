@@ -17,7 +17,7 @@ describe("parseLibraryRouteState", () => {
     ["/bibliotek", { sida: "2" }, "all", "relevans", 2],
     ["/bibliotek", { sida: "100" }, "all", "relevans", 100],
     ["/bibliotek", { sida: "101" }, "all", "relevans", 101],
-    ["/bibliotek", { visa: "authors", sort: "namn", sida: "7" }, "authors", "namn", 1],
+    ["/bibliotek", { visa: "authors", sort: "namn", sida: "7" }, "authors", "namn", 7],
     ["/bibliotek", { visa: "parts" }, "parts", "popularitet", 1],
     ["/bibliotek", { visa: "parts", sort: "titlar" }, "parts", "titlar", 1],
     ["/bibliotek", { visa: "parts", sort: "forfattare", sida: "3" }, "parts", "forfattare", 3],
@@ -179,13 +179,13 @@ describe("parseLibraryRouteState", () => {
     })
     const requestState = libraryRequestState(routeState)
 
-    expect(requestState.page).toBe(1)
+    expect(requestState.page).toBe(7)
     expect(libraryStateKey(requestState)).toBe(JSON.stringify([
       false,
       "authors",
       "",
       "namn",
-      1,
+      7,
       false,
       false,
       requestState.advancedFilters

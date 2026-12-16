@@ -1,31 +1,27 @@
 <script setup lang="ts">
-import { formatSwedishCount } from "#shared/utils/format-count"
 import { useId } from "vue"
 import { canonicalNuxtHref } from "../../lib/internal-navigation"
 import {
     librarySortDirection,
-    type LibraryNativeSortOption
+    type LibraryNativeSortOption,
+    type LibraryPaginationModel
 } from "../../lib/library/component-models"
 import type { AuthorSortKey } from "~/lib/library/navigation"
 import type { AuthorBrowseResponse } from "~/lib/library/page-results"
+import LibraryPagination from "./LibraryPagination.vue"
 
 defineProps<{
     response: AuthorBrowseResponse
     sortOptions: readonly LibraryNativeSortOption<AuthorSortKey>[]
     sortReversed: boolean
     loading: boolean
-    showAll: boolean
-    showAllTarget: number
+    pagination: LibraryPaginationModel
 }>()
 const emit = defineEmits<{
     selectSort: [sort: AuthorSortKey]
-    showAll: []
+    selectPage: [page: number]
 }>()
 const sortDirectionId = `library-author-sort-direction-${useId()}`
-
-function formattedCount(value: number): string {
-    return formatSwedishCount(value).replaceAll("\u00a0", " ")
-}
 </script>
 
 <template>
@@ -89,28 +85,13 @@ function formattedCount(value: number): string {
                     </td>
                     <td>{{ item.yearLabel }}</td>
                 </tr>
-                <tr v-if="showAll">
-                    <td>
-                        <button
-                            type="button"
-                            data-library-authors-show-all
-                            class="btn btn-sm show_all"
-                            :disabled="loading"
-                            @click="emit('showAll')"
-                        >
-                            <template v-if="showAllTarget < response.hits">
-                                Visa de första {{ formattedCount(showAllTarget) }} av
-                                {{ formattedCount(response.hits) }} träffar
-                            </template>
-                            <template v-else>
-                                Visa alla
-                                <span class="num">{{ response.hits }}</span>
-                                träffar
-                            </template>
-                        </button>
-                    </td>
-                </tr>
             </tbody>
         </table>
+        <LibraryPagination
+            v-if="!response.failed && response.data.length && pagination.pageCount > 1"
+            :model="pagination"
+            fit-container
+            @select-page="emit('selectPage', $event)"
+        />
     </div>
 </template>
