@@ -16,3 +16,21 @@ The branch name does not prove what is live. Read
 `~/dev/lb-infra/environments/stage/deployments.yaml` and the component identity
 endpoint. A deployment may mutate only its selected component and must preserve
 all unrelated live identities.
+
+## Scoped E2E runs
+
+A worktree that changes one component runs only that component's E2E specs,
+from `nuxt/`:
+
+    yarn test:e2e:library        # Biblioteket, Hämta e-böcker, shared pager
+    yarn test:e2e:reader         # reader, Läsfokus, editor reader
+    yarn test:e2e:text-search    # Sök i texterna, shared pager
+
+These run `scripts/run-e2e-suite.mjs --component=<name>`, which accepts the
+usual Playwright options too (`--project=desktop-chromium`, `-g "Läsfokus"`)
+and several components at once (`--component=library,text-search`). The spec
+groups live in `nuxt/scripts/e2e-components.mjs`; add a spec there when it
+covers a component but is not named after it.
+
+The full `yarn test:e2e` suite is run once on the combined `stage` merge
+before a Stage deploy, not in every feature worktree.

@@ -84,3 +84,51 @@ describe("E2E suite lanes", () => {
     expect(() => collectedTestCount("Listing tests:\n")).toThrow(/collection total/u)
   })
 })
+
+describe("E2E component scopes", () => {
+  test("limits both lanes to one component's spec files", () => {
+    const phases = createE2eSuitePhases(["--component=library", "--reporter=line"], {})
+
+    expect(phases).toHaveLength(2)
+    for (const phase of phases) {
+      expect(phase.args.slice(-4)).toEqual([
+        "--reporter=line",
+        "test/e2e/library",
+        "test/e2e/shared-pagination",
+        "test/e2e/search-responsive-comments"
+      ])
+      expect(phase.args).not.toContain("--component=library")
+    }
+  })
+
+  test("combines components without repeating shared specs", () => {
+    const phases = createE2eSuitePhases(["--component", "library,text-search"], {})
+
+    expect(phases[0]?.args.filter(argument => argument.startsWith("test/e2e/"))).toEqual([
+      "test/e2e/library",
+      "test/e2e/shared-pagination",
+      "test/e2e/search-responsive-comments",
+      "test/e2e/text-search"
+    ])
+  })
+
+  test("keeps project, grep and component selections together", () => {
+    const phases = createE2eSuitePhases([
+      "--component=reader",
+      "--project=desktop-chromium",
+      "-g",
+      "Läsfokus"
+    ], {})
+
+    expect(phases.map(phase => phase.args)).toEqual([
+      ["--project=desktop-chromium", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"],
+      ["--project=desktop-chromium", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"]
+    ])
+  })
+
+  test("rejects an unknown component by name", () => {
+    expect(() => createE2eSuitePhases(["--component=biblioteket"], {})).toThrow(
+      /Unknown E2E component "biblioteket"\. Known components: library, reader, text-search/u
+    )
+  })
+})
