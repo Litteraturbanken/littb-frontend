@@ -94,7 +94,7 @@ describe("isolated Playwright shard runner", () => {
     })
     expect(plans[1]?.args).toContain("--shard=2/2")
     expect(plans[1]?.env).toMatchObject({
-      LBAPI_FIXTURE_PORT: "4202",
+      LBAPI_FIXTURE_PORT: "4203",
       LITTB_NUXT_TEST_PORT: "3101",
       LITTB_SVENSKA_EMBED_PORT: "4401",
       LITTB_DISABLE_VITE_HMR: "1",
@@ -235,6 +235,26 @@ describe("isolated Playwright shard runner", () => {
     expect(first.terminate).toHaveBeenCalledTimes(1)
     expect(second.terminate).not.toHaveBeenCalled()
     expect(cleanup).toHaveBeenCalledOnce()
+    expect(cleanup).toHaveBeenCalledWith(7)
+  })
+
+  test("lets siblings finish without fail-fast and keeps the first failure", async () => {
+    const first = deferredChild()
+    const second = deferredChild()
+    const cleanup = vi.fn(async () => undefined)
+    const result = superviseShardPlans(
+      [{ index: 0 }, { index: 1 }],
+      plan => plan.index === 0 ? first : second,
+      cleanup,
+      { failFast: false }
+    )
+
+    second.settle(7)
+    await Promise.resolve()
+    expect(first.terminate).not.toHaveBeenCalled()
+    first.settle(3)
+
+    await expect(result).resolves.toBe(7)
     expect(cleanup).toHaveBeenCalledWith(7)
   })
 })

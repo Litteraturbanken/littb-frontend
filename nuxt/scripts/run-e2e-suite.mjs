@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 
 import { e2eComponentFilters, splitComponentSelections } from "./e2e-components.mjs"
 import { terminateProcessTree } from "./run-playwright-shards.mjs"
+import { defaultE2eShardCount } from "./test-runner-policy.mjs"
 
 const behaviorProjects = [
   "desktop-chromium",
@@ -32,10 +33,9 @@ function splitProjectSelections(arguments_) {
   return { projects, passthrough }
 }
 
-function configuredLaneShards(environment, laneName, fallback) {
+function configuredLaneShards(environment, laneName) {
   return environment[`LITTB_E2E_${laneName}_SHARDS`]
     ?? environment.LITTB_PLAYWRIGHT_SHARDS
-    ?? fallback
 }
 
 export function createE2eSuitePhases(passthrough = [], environment = process.env) {
@@ -48,14 +48,14 @@ export function createE2eSuitePhases(passthrough = [], environment = process.env
       projects: behaviorProjects,
       env: {
         LITTB_E2E_LANE: "behavior",
-        LITTB_PLAYWRIGHT_SHARDS: configuredLaneShards(environment, "BEHAVIOR", "3")
+        LITTB_PLAYWRIGHT_SHARDS: configuredLaneShards(environment, "BEHAVIOR")
       }
     },
     {
       projects: visualProjects,
       env: {
         LITTB_E2E_LANE: "visual",
-        LITTB_PLAYWRIGHT_SHARDS: configuredLaneShards(environment, "VISUAL", "2")
+        LITTB_PLAYWRIGHT_SHARDS: configuredLaneShards(environment, "VISUAL")
       }
     }
   ]
@@ -67,12 +67,29 @@ export function createE2eSuitePhases(passthrough = [], environment = process.env
     return [{
       args: [
         ...projects.map(project => `--project=${project}`),
+        // Shard by test rather than by file. Each shard has one worker and its
+        // own fixture server, so tests still run one at a time per server, but
+        // a single large spec file no longer lands entirely in one shard.
+        "--fully-parallel",
         ...selection.passthrough,
         ...componentFilters
       ],
       env: phase.env
     }]
   })
+}
+
+// Without an explicit shard override, size the lane from the collected test
+// count and the machine (see defaultE2eShardCount).
+export function withShardCount(phase, testCount, available) {
+  if (phase.env.LITTB_PLAYWRIGHT_SHARDS !== undefined) return phase
+  return {
+    ...phase,
+    env: {
+      ...phase.env,
+      LITTB_PLAYWRIGHT_SHARDS: String(defaultE2eShardCount(testCount, available))
+    }
+  }
 }
 
 export function collectedTestCount(output) {
@@ -164,13 +181,14 @@ async function main() {
     }
     totalTests += collection.count
     if (collection.count === 0) continue
-    const code = await runPhase(runner, phase)
+    const code = await runPhase(runner, withShardCount(phase, collection.count))
     if (code !== 0) {
       process.exitCode = code
-      return
+      const interrupted = code === 130 || code === 143
+      if (interrupted || process.env.LITTB_E2E_KEEP_GOING !== "1") return
     }
   }
-  if (totalTests === 0) {
+  if (totalTests === 0 && !process.exitCode) {
     console.error("No E2E tests matched the requested filters and projects")
     process.exitCode = 1
   }
