@@ -640,10 +640,15 @@
             width: auto !important;
         }
 
+        // Keep the work's own etext width (as in the normal reader), but never
+        // wider than what fits once scaled, and scale around the top centre so
+        // the column stays centred without horizontal overflow.
         .etext {
             margin: 5% auto 0;
+            max-width: calc(100% / var(--reader-focus-scale, 1));
             min-height: 0;
-            width: auto;
+            transform: scale(var(--reader-focus-scale, 1));
+            transform-origin: center top;
         }
 
         .faksimil {
@@ -651,9 +656,11 @@
             margin: 0 auto;
         }
 
+        // The etext keeps its work width, so inheriting it would push the
+        // page wrapper past the etext padding.
         div.pname {
             position: static !important;
-            width: inherit !important;
+            width: auto !important;
         }
     }
 

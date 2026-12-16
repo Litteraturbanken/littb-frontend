@@ -2744,6 +2744,37 @@ test("Läsfokus keeps its visibility control within the open toolbar", async ({ 
   )
 })
 
+for (const width of [1440, 1024, 768]) {
+  test(`Läsfokus keeps the scaled etext centred without horizontal overflow at ${width}px`, async ({
+    page
+  }) => {
+    // A tall viewport gives a text scale above 1, which used to widen the page.
+    await page.setViewportSize({ width, height: 1200 })
+    await page.goto(`${readerPath}?fokus`, { waitUntil: "networkidle" })
+    await expect(page.locator(".reader_main.focus")).toHaveCount(1)
+    const layout = await page.evaluate(() => {
+      const etext = document.querySelector<HTMLElement>(".reader_main .etext")!
+      const box = etext.getBoundingClientRect()
+      const root = document.documentElement
+      return {
+        clientWidth: root.clientWidth,
+        etextWidth: getComputedStyle(etext).width,
+        left: box.left,
+        right: box.right,
+        scrollWidth: root.scrollWidth
+      }
+    })
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth)
+    expect(layout.etextWidth).toBe("540px")
+    expect(layout.left).toBeGreaterThanOrEqual(0)
+    expect(layout.right).toBeLessThanOrEqual(layout.clientWidth)
+    expect(Math.abs((layout.left + layout.right) / 2 - layout.clientWidth / 2)).toBeLessThan(2)
+
+    await page.keyboard.press("ArrowRight")
+    await expect(page).toHaveURL(`${readerPath.replace("/sida/-2/", "/sida/-1/")}?fokus`)
+  })
+}
+
 test("Läsfokus page anchors preserve native modified clicks and normal history", async ({
   page
 }) => {
