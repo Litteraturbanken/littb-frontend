@@ -4194,6 +4194,64 @@ test("canonical hit data overrides matching legacy state with forged word ids", 
   await expect(page.locator(".reader_main .markee")).toHaveCount(2)
 })
 
+test("a production in-work search link opens the work search with its phrase and hit navigation", async ({
+  page
+}) => {
+  const problems = captureBrowserProblems(page)
+  // Shape of the hit links on the production (Angular) site, as found on
+  // external sites: the hit is carried by hit_index/traff/traffslut.
+  const legacyQuery = "?traff=w2_1&traffslut=w2_2&s_query=doktor%20glas&s_from=0&s_to=29" +
+    "&s_word_form_only=true&s_lbworkid=lb-reader-doktor-glas&hit_index=1"
+  await page.goto(`${readerPath}${legacyQuery}`, { waitUntil: "networkidle" })
+
+  const trigger = page.locator(".reader-context .subnav")
+    .getByRole("button", { name: "Sök i verket", exact: true })
+  const searchbox = page.locator(".reader-context .searchbox")
+  const nav = page.locator("#search_nav")
+  await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  await expect(searchbox).toBeVisible()
+  await expect(searchbox.getByRole("searchbox")).toHaveValue("doktor glas")
+  await expect(searchbox.getByRole("button", { name: "Valt: SÖK EFTER ORD ELLER FRAS" })).toBeVisible()
+  await expect(searchbox.getByRole("button", {
+    name: "Valt: INKLUDERA ÄLDRE STAVNINGSFORMER"
+  })).toBeVisible()
+  await expect(nav).toContainText("5 sökträffar")
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+  // The address stays in its legacy shape; only reader search URLs are short.
+  expect(new URL(page.url()).searchParams.get("s_query")).toBe("doktor glas")
+  expect(new URL(page.url()).searchParams.has("q")).toBe(false)
+  expect(new URL(page.url()).searchParams.has("show_search_work")).toBe(false)
+
+  await nav.getByRole("link", { name: "Nästa sökträff" }).click()
+  await expect(nav).toContainText("Träff 3, sida -2")
+  await expect.poll(() => page.evaluate(() => {
+    const params = new URLSearchParams(location.search)
+    return {
+      hitIndex: params.get("hit_index"),
+      traff: params.get("traff"),
+      traffslut: params.get("traffslut"),
+      hasCanonicalHit: params.has("hit") || params.has("q")
+    }
+  })).toEqual({ hitIndex: "2", traff: "w2_2", traffslut: "w2_2", hasCanonicalHit: false })
+  await expect(page.locator(".reader_main .markee")).toHaveCount(1)
+  await expect(page.locator("#w2_2.markee")).toHaveCount(1)
+  await expect(searchbox.getByRole("searchbox")).toHaveValue("doktor glas")
+
+  await nav.getByRole("link", { name: "Föregående sökträff" }).click()
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page).toHaveURL(/\?traff=w2_1&traffslut=w2_2&.*&hit_index=1$/)
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+
+  await trigger.click()
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  await expect(searchbox).toBeHidden()
+  await trigger.click()
+  await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  await expect(searchbox.getByRole("searchbox")).toHaveValue("doktor glas")
+  expect(problems).toEqual([])
+})
+
 test("closing mixed search state removes all search context and preserves unrelated query values", async ({
   page
 }) => {
