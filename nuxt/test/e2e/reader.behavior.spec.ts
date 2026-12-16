@@ -111,8 +111,10 @@ test("snapshot public uncached mismatch retains selected hit as an integrity err
   await expect(navigation).toContainText("Träff 2, sida -2")
   await expect(navigation).not.toContainText(expiredSnapshotMessage)
   await expect(page.locator("#w2_1.markee")).toHaveCount(1)
-  expect(new URL(page.url()).searchParams.get("snapshot")).toBe("gen-0123456789abcdef")
-  expect(new URL(page.url()).searchParams.get("hit")).toBe("1")
+  // The short address is rewritten to production's, which pins the generation
+  // on the history entry instead of in the address.
+  expect(await page.evaluate(() => history.state.readerSearchSnapshot?.snapshot)).toBe("gen-0123456789abcdef")
+  expect(new URL(page.url()).searchParams.get("hit_index")).toBe("1")
 })
 
 test("snapshot public malformed serialized generation never unpins", async ({ page, request }) => {
@@ -123,6 +125,9 @@ test("snapshot public malformed serialized generation never unpins", async ({ pa
     expect(await readerHitRequests(request)).toEqual([])
   }
 })
+
+// Production's address has no generation; the reader pins it on the entry.
+const pinnedSnapshot = (page: Page) => page.evaluate(() => history.state?.readerSearchSnapshot?.snapshot ?? null)
 
 const expiredSnapshotMessage = "Sökresultatet har gått ut. Starta om sökningen för att använda den aktuella textsamlingen."
 
@@ -200,8 +205,7 @@ test("adopted snapshot keeps contents and keyboard part navigation on the same g
 test("fresh unpinned Reader reload adopts SSR generation without mixing the old history pin", async ({ page, request }) => {
   try {
     await request.delete(`${fixture}/_text_search/requests`)
-    await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
-    await expect(page.locator('#search_nav a[rel="next"]')).toHaveAttribute("href", /snapshot=gen-fixture-0001/)
+    await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
     await expect.poll(() => page.evaluate(() => history.state.readerSearchSnapshot?.snapshot)).toBe("gen-fixture-0001")
     const expired = await request.post(`${fixture}/v2/text-search/results`, { data: {
       query: "frihet", page: 1, page_size: 30, highlight_limit: 5,
@@ -211,7 +215,6 @@ test("fresh unpinned Reader reload adopts SSR generation without mixing the old 
     expect(expired.status()).toBe(409)
     await request.delete(`${fixture}/_reader_hit_requests`)
     await page.reload({ waitUntil: "networkidle" })
-    await expect(page.locator('#search_nav a[rel="next"]')).toHaveAttribute("href", /snapshot=gen-fixture-0002/)
     await expect.poll(() => page.evaluate(() => history.state.readerSearchSnapshot?.snapshot)).toBe("gen-fixture-0002")
     expect(new URL(page.url()).searchParams.has("snapshot")).toBe(false)
     await page.locator("#search_nav").getByRole("button", { name: "Gå till sista träffen" }).click()
@@ -334,7 +337,8 @@ test("snapshot recovery bypasses an accepted unpinned cache and stale continuati
   await page.goto(cacheRoute, { waitUntil: "networkidle" })
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -3")
   await navigateClient(page, `${cacheRoute}&snapshot=gen-expired-continuation`)
-  await expect(page.locator('#search_nav a[rel="next"]')).toHaveAttribute("href", /snapshot=gen-expired-continuation/)
+  await expect.poll(() => pinnedSnapshot(page)).toBe("gen-expired-continuation")
+  await expect(page).toHaveURL(/s_query=doktor%20glas&.*&hit_index=0&/)
   await page.evaluate(() => {
     const nativeFetch = window.fetch.bind(window)
     let release!: () => void
@@ -359,7 +363,8 @@ test("snapshot recovery bypasses an accepted unpinned cache and stale continuati
   await page.waitForFunction(() => (window as unknown as { snapshotGate: { started: boolean } }).snapshotGate.started)
   // Move to an explicitly expired initial state while the older continuation is held.
   await navigateClient(page, `${cacheRoute}&snapshot=gen-expired`)
-  await expect(page).toHaveURL(/snapshot=gen-fixture-0001/)
+  await expect.poll(() => pinnedSnapshot(page)).toBe("gen-fixture-0001")
+  await expect(page).toHaveURL(/s_query=doktor%20glas&.*&hit_index=0&/)
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -3")
   await page.evaluate(async () => {
     (window as unknown as { snapshotGate: { release: () => void } }).snapshotGate.release()
@@ -367,7 +372,8 @@ test("snapshot recovery bypasses an accepted unpinned cache and stale continuati
   })
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -3")
   await expect(page.locator("#search_nav")).not.toContainText(expiredSnapshotMessage)
-  expect(new URL(page.url()).searchParams.get("snapshot")).toBe("gen-fixture-0001")
+  expect(await pinnedSnapshot(page)).toBe("gen-fixture-0001")
+  expect(new URL(page.url()).searchParams.has("snapshot")).toBe(false)
 })
 
 for (const continuation of [false, true]) {
@@ -381,13 +387,14 @@ for (const continuation of [false, true]) {
       await expect(navigation).toContainText("Träff 2, sida -2")
       await navigation.getByRole("button", { name: "Gå till sista träffen" }).click()
     }
-    await expect(page).toHaveURL(/snapshot=gen-fixture-0001/)
+    await expect.poll(() => pinnedSnapshot(page)).toBe("gen-fixture-0001")
     await expect(navigation).toContainText("Träff 2, sida -2")
     await expect(navigation).not.toContainText(expiredSnapshotMessage)
     await expect(page.locator("#w2_1.markee")).toHaveCount(1)
     const url = new URL(page.url())
     expect(url.pathname).toContain("/sida/-2/etext")
-    expect(url.searchParams.get("hit")).toBe("1")
+    expect(url.searchParams.get("hit_index")).toBe("1")
+    expect(url.searchParams.has("snapshot")).toBe(false)
     expect(url.searchParams.get("s_return")).toBe("/s%C3%B6k?fras=doktor")
     const queries = (await readerHitRequests(request)).map(item => new URLSearchParams(item.query))
     const fresh = queries.find(item => !item.has("snapshot"))!
@@ -400,7 +407,8 @@ for (const continuation of [false, true]) {
 test("snapshot recovery preserves a reading page different from the selected hit", async ({ page, request }) => {
   const path = readerPath.replace("/sida/-2/", "/sida/-1/")
   await page.goto(`${path}?q=doktor%20glas&hit=1&snapshot=gen-expired&lemma=1&ej_modern=1&prefix=1&suffix=1&traff=w2_1&traffslut=w2_2`, { waitUntil: "networkidle" })
-  await expect(page).toHaveURL(/snapshot=gen-fixture-0001/)
+  await expect.poll(() => pinnedSnapshot(page)).toBe("gen-fixture-0001")
+  await expect(page).toHaveURL(/s_query=doktor%20glas&.*&hit_index=1&/)
   expect(new URL(page.url()).pathname).toContain("/sida/-1/etext")
   await expect(page.locator("#search_nav")).not.toContainText("Den tidigare sökträffen")
   await expect(page.locator('#search_nav a[rel="next"]')).toBeVisible()
@@ -410,6 +418,26 @@ test("snapshot recovery preserves a reading page different from the selected hit
   })
 })
 const readerPath = "/författare/SöderbergH/titlar/DoktorGlas/sida/-2/etext"
+// Production's reading_controller writes this address for a search in the
+// work, so addresses can be shared between production and Stage.
+const productionSearch = "s_query=doktor%20glas&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext&s_word_form_only"
+const doktorGlasHitWords = [["w1_1", "w1_1"], ["w2_1", "w2_2"], ["w2_2", "w2_2"], ["w3_1", "w3_1"], ["w3_2", "w3_2"]]
+/** Production's address of a "doktor glas" hit in DoktorGlas. */
+function doktorGlasHit(index: number, search = productionSearch): string {
+  const [from, to] = doktorGlasHitWords[index]!
+  return `${search}&hit_index=${index}&traff=${from}&traffslut=${to}`
+}
+const doktorGlasSecondHit = doktorGlasHit(1)
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+/** A loaded address may have its spaces re-encoded as "+" by the router. */
+function doktorGlasHitPattern(path: string, index: number, suffix = ""): RegExp {
+  const query = escapeRegExp(doktorGlasHit(index)).replace("%20", "(?:%20|\\+)")
+  return new RegExp(`${escapeRegExp(path)}\\?${query}${escapeRegExp(suffix)}$`)
+}
+// Production's address of a search for "inga" (no hits) in DoktorGlasParts.
+const partsIngaSearch = "s_query=inga&s_lbworkid=lb-reader-doktor-glas-parts&s_mediatype=etext&s_word_form_only"
 const readerPartsPath = "/författare/SöderbergH/titlar/DoktorGlasParts/sida/-1/etext"
 const workScopedReaderPath = "/författare/SöderbergH/titlar/WorkScopedIdsReader/sida/-2/etext"
 const readerEncodedPath = "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-2/etext"
@@ -671,7 +699,7 @@ async function historyMutationCounts(page: Page): Promise<HistoryMutationCounts>
 async function activateReaderLink(
   page: Page,
   name: "Föregående sida" | "Nästa sida",
-  expectedHref: string,
+  expectedHref: string | RegExp,
   scope: Page | Locator = page
 ) {
   const link = scope.getByRole("link", { name })
@@ -722,7 +750,7 @@ test("part-rich sidebar exposes truthful authors, metadata, and raw-preserving t
   const problems = captureBrowserProblems(page)
   const rawQuery =
     "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F" +
-    "&q=inga&hit=0&storlek=3&innehall=1"
+    `&${partsIngaSearch}&storlek=3&innehall=1`
   await page.goto(`${readerPartsPath}${rawQuery}`, { waitUntil: "networkidle" })
 
   const context = page.locator(".reader-context")
@@ -738,7 +766,7 @@ test("part-rich sidebar exposes truthful authors, metadata, and raw-preserving t
 
   const retained =
     "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F" +
-    "&q=inga&hit=0&storlek=3&snapshot=gen-fixture-0001"
+    `&${partsIngaSearch}&storlek=3`
   const navigation = context.locator(".reader-navigation")
   await expect(navigation.getByRole("link", { name: "Gå bakåt en del" }))
     .toHaveAttribute(
@@ -856,7 +884,7 @@ for (const closeMethod of ["Escape", "backdrop", "Stäng"] as const) {
     request
   }) => {
     const retainedQuery =
-      "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F&q=inga&hit=0"
+      `?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F&${partsIngaSearch}`
     const rawQuery = `${retainedQuery}&innehall`
     const retainedPath = `${readerPartsPath}${retainedQuery}`
     const retainedEncodedPath =
@@ -866,7 +894,7 @@ for (const closeMethod of ["Escape", "backdrop", "Stäng"] as const) {
     const contentsEncodedPath = `${retainedEncodedPath}&innehall`
     const nextHref =
       "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlasParts/sida/1/etext" +
-      `${retainedQuery}&snapshot=gen-fixture-0001`
+      retainedQuery
     await page.goto(retainedPath, { waitUntil: "networkidle" })
     const trigger = page.locator(".reader-context .subnav")
       .getByRole("link", { name: "Innehållsförteckning" })
@@ -1318,7 +1346,7 @@ test("external query removal closes source information without refetching Reader
   request
 }) => {
   const problems = captureBrowserProblems(page)
-  const rawQuery = "?q=doktor%20glas&hit=1&owner=one&owner=two"
+  const rawQuery = `?${doktorGlasSecondHit}&owner=one&owner=two`
   await page.goto(`${readerPath}${rawQuery}`, { waitUntil: "networkidle" })
   await expect(page.locator("#w2_1.markee")).toHaveCount(1)
   const historyBefore = await rawStoredPageViews(page)
@@ -1665,7 +1693,7 @@ test("contents rows use surnames and selecting a nested part pushes its target w
   })
   const retainedQuery =
     "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F" +
-    "&q=inga&hit=0&storlek=3"
+    `&${partsIngaSearch}&storlek=3`
   const rawQuery = `${retainedQuery}&innehall`
   await page.goto(`${readerPartsPath}${rawQuery}`, { waitUntil: "networkidle" })
   const dialog = page.getByRole("dialog", { name: "Innehållsförteckning" })
@@ -1692,10 +1720,10 @@ test("contents rows use surnames and selecting a nested part pushes its target w
 
   await rows.nth(1).getByRole("link", { name: "Mellandelen" }).click()
   const selectedPath =
-    `/författare/SöderbergH/titlar/DoktorGlasParts/sida/-3/etext${retainedQuery}&snapshot=gen-fixture-0001`
+    `/författare/SöderbergH/titlar/DoktorGlasParts/sida/-3/etext${retainedQuery}`
   const selectedEncodedPath =
     "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlasParts/sida/-3/etext" +
-    `${retainedQuery}&snapshot=gen-fixture-0001`
+    retainedQuery
   await expect(page).toHaveURL(selectedPath)
   expect(await page.evaluate(() => window.history.state.current))
     .toBe(selectedEncodedPath)
@@ -1704,7 +1732,7 @@ test("contents rows use surnames and selecting a nested part pushes its target w
   ).toHaveAttribute(
     "href",
     "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlasParts/sida/-2/etext" +
-    `${retainedQuery}&snapshot=gen-fixture-0001`
+    retainedQuery
   )
   await expect.poll(async () => (await storedPageViews(page))[0]?.url).toBe(
     selectedEncodedPath
@@ -2027,7 +2055,7 @@ test("contents-only query transitions reuse hit state and leave Reader history u
   page,
   request
 }) => {
-  const rawQuery = "?q=doktor%20glas&hit=1&x=one&x=two"
+  const rawQuery = `?${doktorGlasSecondHit}&x=one&x=two`
   await page.goto(`${readerPath}${rawQuery}&innehall`, { waitUntil: "networkidle" })
   await expect(page.locator("#w2_1.markee")).toHaveCount(1)
   await expect.poll(async () => (await storedPageViews(page))[0]?.url).toBe(
@@ -2049,11 +2077,12 @@ test("contents-only query transitions reuse hit state and leave Reader history u
   expect(await readerManifestRequests(request)).toEqual([])
   expect(await rawStoredPageViews(page)).toBe(historyBefore)
 
-  await navigateClient(page, `${readerEncodedPath}?q=doktor%20glas&hit=2&x=one&x=two`)
+  const thirdHit = doktorGlasHit(2)
+  await navigateClient(page, `${readerEncodedPath}?${thirdHit}&x=one&x=two`)
   await expect(page.locator("#search_nav")).toContainText("Träff 3, sida -2")
   await expect.poll(async () => (await readerHitRequests(request)).length).toBe(1)
   await expect.poll(async () => (await storedPageViews(page))[0]?.url).toBe(
-    `${storedReaderPath}?q=doktor%20glas&hit=2&x=one&x=two`
+    `${storedReaderPath}?${thirdHit}&x=one&x=two`
   )
 })
 
@@ -3192,7 +3221,8 @@ test("faksimil page navigation preserves queries and restores scan identity", as
     if (/^\/txt\/[^/]+\/(?:ocr_\d{5}\.html|[^/]+_[1-5]\/[^/]+_[1-5]_\d{4}\.jpeg)$/u
       .test(url.pathname)) facsimileAssetRequests.push(url.pathname)
   })
-  const query = "?q=scan&hit=2&s_mode=phrase&repeat=first&repeat=second&unknown=value"
+  const query = "?s_query=scan&s_lbworkid=lb-reader-gosta-berlings-saga&s_mediatype=faksimil&s_word_form_only" +
+    "&hit_index=2&s_mode=phrase&repeat=first&repeat=second&unknown=value"
   await page.goto(`${facsimilePath}${query}`, { waitUntil: "networkidle" })
   documentRequests.length = 0
   facsimileAssetRequests.length = 0
@@ -3611,7 +3641,7 @@ test("faksimil search state requests its own hits and exposes live navigation", 
   await expect(toolkit.getByRole("button", { name: "Gå direkt till träff . . ." })).toBeVisible()
 
   await toolkit.getByRole("link", { name: "Nästa sökträff" }).click()
-  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?q=kyrka&hit=1/)
+  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?.*&s_query=kyrka&.*&hit_index=1&traff=/)
   await expect.poll(() => page.evaluate(() => location.search)).toContain("&bare&")
   await expect.poll(() => page.evaluate(() => location.search)).toContain(
     "&repeat=%2f&repeat=%2F"
@@ -3625,24 +3655,24 @@ test("faksimil search state requests its own hits and exposes live navigation", 
   await expect(page.locator(".reader_main .overlay #w99_21.markee.flip")).toHaveCount(1)
 
   await page.goBack({ waitUntil: "networkidle" })
-  await expect(page).toHaveURL(/\/sida\/58\/faksimil\?q=kyrka&hit=0/)
+  await expect(page).toHaveURL(/\/sida\/58\/faksimil\?.*&s_query=kyrka&.*&hit_index=0&traff=/)
   await expect(toolkit).toContainText("Träff 1, sida 58")
   await page.goForward({ waitUntil: "networkidle" })
-  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?q=kyrka&hit=1/)
+  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?.*&s_query=kyrka&.*&hit_index=1&traff=/)
   await expect(toolkit).toContainText("Träff 2, sida 99")
 
   await toolkit.getByRole("button", { name: "Gå till första träffen" }).click()
-  await expect(page).toHaveURL(/\/sida\/58\/faksimil\?q=kyrka&hit=0/)
+  await expect(page).toHaveURL(/\/sida\/58\/faksimil\?.*&s_query=kyrka&.*&hit_index=0&traff=/)
   await expect(toolkit).toContainText("Träff 1, sida 58")
   await toolkit.getByRole("button", { name: "Gå till sista träffen" }).click()
-  await expect(page).toHaveURL(/\/sida\/3\/faksimil\?q=kyrka&hit=2/)
+  await expect(page).toHaveURL(/\/sida\/3\/faksimil\?.*&s_query=kyrka&.*&hit_index=2&traff=/)
   await expect(toolkit).toContainText("Träff 3, sida 3")
 
   await toolkit.getByRole("button", { name: "Gå direkt till träff . . ." }).click()
   const direct = toolkit.getByRole("textbox", { name: "Träffnummer" })
   await direct.fill("2")
   await direct.press("Enter")
-  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?q=kyrka&hit=1/)
+  await expect(page).toHaveURL(/\/sida\/99\/faksimil\?.*&s_query=kyrka&.*&hit_index=1&traff=/)
   await expect(toolkit).toContainText("Träff 2, sida 99")
   const window0 = "media_type=faksimil&query=kyrka&offset=0&limit=3" +
     "&word_forms=false&include_older_spellings=true&prefix=false&suffix=false"
@@ -3844,7 +3874,7 @@ test("hydrates the SSR phrase marker and active toolkit without a duplicate publ
     }
   })
 
-  const response = await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, {
+  const response = await page.goto(`${readerPath}?${doktorGlasHit(1)}`, {
     waitUntil: "networkidle"
   })
 
@@ -3859,9 +3889,9 @@ test("hydrates the SSR phrase marker and active toolkit without a duplicate publ
   await expect(toolkit).toContainText("5 sökträffar")
   await expect(toolkit).toContainText("Träff 2, sida -2")
   await expect(toolkit.getByRole("link", { name: "Föregående sökträff" }))
-    .toHaveAttribute("href", /\/sida\/-3\/etext\?q=doktor\+glas&hit=0&snapshot=gen-fixture-0001$/)
+    .toHaveAttribute("href", /\/sida\/-3\/etext\?s_query=doktor%20glas&.*&hit_index=0&traff=w1_1&traffslut=w1_1$/)
   await expect(toolkit.getByRole("link", { name: "Nästa sökträff" }))
-    .toHaveAttribute("href", /\/sida\/-2\/etext\?q=doktor\+glas&hit=2&snapshot=gen-fixture-0001$/)
+    .toHaveAttribute("href", /\/sida\/-2\/etext\?s_query=doktor%20glas&.*&hit_index=2&traff=w2_2&traffslut=w2_2$/)
   expect(await readerHitRequests(request)).toHaveLength(1)
   expect((await readerHitRequests(request))[0]?.path).toContain("/private-v2/")
   expect(publicHitRequests).toEqual([])
@@ -3958,34 +3988,33 @@ test("shows the work-search spinner only while its own request is pending", asyn
     await expect(submit).toBeHidden()
 
     await expect(page).toHaveURL(`${readerPath.replace("sida/-2", "sida/-3")}`
-      + "?show_search_work&q=doktor+glas&hit=0")
+      + `?show_search_work&${doktorGlasHit(0)}`)
     await expect(spinner).toBeHidden()
   } finally {
     await request.delete(`${fixture}/_reader_hit_delays`)
   }
 })
 
-test("submits a canonical work search, preserves raw owners, and follows History", async ({
+test("submits a production work search, preserves raw owners, and follows History", async ({
   page,
   request
 }) => {
   const problems = captureBrowserProblems(page)
-  const rawQuery = "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F&q=old&hit=2"
+  const rawQuery = "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F" +
+    "&s_query=old&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext&s_word_form_only&hit_index=2"
   const retained = "?bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F"
   const firstHitPath = readerPath.replace("sida/-2", "sida/-3")
   await page.goto(`${readerPath}${rawQuery}`, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
 
-  const trigger = page.locator(".reader-context .subnav")
-    .getByRole("button", { name: "Sök i verket", exact: true })
-  await trigger.click()
+  // A production search address opens the panel with its search.
   const searchbox = page.locator(".reader-context .searchbox")
   const input = searchbox.getByRole("searchbox")
   await expect(input).toHaveValue("old")
   await input.fill("  doktor glas  ")
   await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
 
-  const canonicalQuery = `${retained}&show_search_work&q=doktor+glas&hit=0&snapshot=gen-fixture-0001`
+  const canonicalQuery = `${retained}&show_search_work&${productionSearch}&hit_index=0&traff=w1_1&traffslut=w1_1`
   await expect(page).toHaveURL(`${firstHitPath}${canonicalQuery}`)
   await expect(page.locator("#search_nav")).toContainText("5 sökträffar")
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -3")
@@ -3998,7 +4027,7 @@ test("submits a canonical work search, preserves raw owners, and follows History
   ]))
 
   await page.goBack({ waitUntil: "networkidle" })
-  await expect(page).toHaveURL(`${readerPath}${rawQuery}&show_search_work`)
+  await expect(page).toHaveURL(`${readerPath}${rawQuery}`)
   await expect(input).toHaveValue("old")
   await page.goForward({ waitUntil: "networkidle" })
   await expect(page).toHaveURL(`${firstHitPath}${canonicalQuery}`)
@@ -4035,7 +4064,8 @@ test("validates empty work searches and closes active hits without touching raw 
   await input.fill("glas")
   await input.press("Enter")
   await expect(page).toHaveURL(
-    `${readerPath}${retained}&show_search_work&q=glas&hit=0&snapshot=gen-fixture-0001`
+    `${readerPath}${retained}&show_search_work&s_query=glas&s_lbworkid=lb-reader-doktor-glas` +
+      "&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2"
   )
   await page.locator("#search_nav").getByRole("button", {
     name: "Stäng träffvisningen"
@@ -4067,7 +4097,8 @@ test("keeps work-search submission on the current page for empty or invalid hit 
   await input.fill("inga")
   await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
   await expect(page).toHaveURL(
-    `${readerPath}?show_search_work&q=inga&hit=0&snapshot=gen-fixture-0001`
+    // Production leaves hit_index, traff and traffslut out when there is no hit.
+    `${readerPath}?show_search_work&s_query=inga&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext&s_word_form_only`
   )
   const searchNav = page.locator("#search_nav")
   await expect(searchNav.locator(".text").first()).toContainText("0 sökträffar")
@@ -4104,14 +4135,12 @@ test("a newer work-search submission cancels a delayed first-hit lookup", async 
 
     await input.fill("glas")
     await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
-    await expect(page).toHaveURL(
-      `${readerPath}?show_search_work&q=glas&hit=0&snapshot=gen-fixture-0001`
-    )
+    const glasHit = `${readerPath}?show_search_work&s_query=glas&s_lbworkid=lb-reader-doktor-glas` +
+      "&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2"
+    await expect(page).toHaveURL(glasHit)
     await expect(page.locator("#w2_2.markee")).toHaveCount(1)
     await page.waitForTimeout(700)
-    await expect(page).toHaveURL(
-      `${readerPath}?show_search_work&q=glas&hit=0&snapshot=gen-fixture-0001`
-    )
+    await expect(page).toHaveURL(glasHit)
   } finally {
     await request.delete(`${fixture}/_reader_hit_delays`)
   }
@@ -4149,7 +4178,8 @@ test("a stale non-abort work-search failure cannot overwrite a newer result", as
   await input.fill("glas")
   await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
   await expect(page).toHaveURL(
-    `${readerPath}?show_search_work&q=glas&hit=0&snapshot=gen-fixture-0001`
+    `${readerPath}?show_search_work&s_query=glas&s_lbworkid=lb-reader-doktor-glas` +
+      "&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2"
   )
   await expect(page.locator("#w2_2.markee")).toHaveCount(1)
   await page.waitForTimeout(700)
@@ -4256,6 +4286,115 @@ test("a production in-work search link opens the work search with its phrase and
   expect(problems).toEqual([])
 })
 
+test("a work search writes production's address through hit navigation and closing", async ({ page }) => {
+  const problems = captureBrowserProblems(page)
+  const firstHitPath = readerPath.replace("sida/-2", "sida/-3")
+  await page.goto(readerPath, { waitUntil: "networkidle" })
+  const trigger = page.locator(".reader-context .subnav")
+    .getByRole("button", { name: "Sök i verket", exact: true })
+  await trigger.click()
+  await expect(page).toHaveURL(`${readerPath}?show_search_work`)
+  const searchbox = page.locator(".reader-context .searchbox")
+  await searchbox.getByRole("searchbox").fill("doktor glas")
+  await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
+
+  const firstHit = `${firstHitPath}?show_search_work&${productionSearch}&hit_index=0&traff=w1_1&traffslut=w1_1`
+  const secondHit = `${readerPath}?show_search_work&${productionSearch}&hit_index=1&traff=w2_1&traffslut=w2_2`
+  const nav = page.locator("#search_nav")
+  await expect(page).toHaveURL(firstHit)
+  await expect(nav).toContainText("Träff 1, sida -3")
+  await expect(page.locator("#w1_1.markee")).toHaveCount(1)
+
+  await nav.getByRole("link", { name: "Nästa sökträff" }).click()
+  await expect(page).toHaveURL(secondHit)
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+
+  await nav.getByRole("link", { name: "Föregående sökträff" }).click()
+  await expect(page).toHaveURL(firstHit)
+  await expect(nav).toContainText("Träff 1, sida -3")
+
+  // Each hit is its own history entry, as in production.
+  await page.goBack({ waitUntil: "networkidle" })
+  await expect(page).toHaveURL(secondHit)
+  await expect(nav).toContainText("Träff 2, sida -2")
+
+  await nav.getByRole("button", { name: "Stäng träffvisningen" }).click()
+  await expect(page).toHaveURL(readerPath)
+  await expect(nav).toHaveCount(0)
+  await page.goBack({ waitUntil: "networkidle" })
+  await expect(page).toHaveURL(secondHit)
+  expect(problems).toEqual([])
+})
+
+test("work-search options are written as production's s_* flags", async ({ page }) => {
+  await page.goto(readerPath, { waitUntil: "networkidle" })
+  await page.locator(".reader-context .subnav")
+    .getByRole("button", { name: "Sök i verket", exact: true }).click()
+  const searchbox = page.locator(".reader-context .searchbox")
+  await searchbox.getByRole("button", { name: "SÖK EFTER ORDBÖRJAN" }).click()
+  await searchbox.getByRole("searchbox").fill("glas")
+  await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
+  await expect(page).toHaveURL(`${readerPath}?show_search_work&s_query=glas&s_lbworkid=lb-reader-doktor-glas` +
+    "&s_prefix&s_mediatype=etext&s_word_form_only&s_include_modernized=false&hit_index=0&traff=w2_2&traffslut=w2_2")
+  await expect(page.locator("#w2_2.markee")).toHaveCount(1)
+  // The production address reads back as the same search.
+  await page.reload({ waitUntil: "networkidle" })
+  await expect(searchbox.getByRole("button", { name: "Valt: SÖK EFTER ORDBÖRJAN" })).toBeVisible()
+  await expect(searchbox.getByRole("searchbox")).toHaveValue("glas")
+  await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -2")
+})
+
+test("production, short and legacy reader search addresses land on their hit in production's format", async ({
+  page
+}) => {
+  const problems = captureBrowserProblems(page)
+  // The router's first navigation re-encodes a loaded address's spaces as "+".
+  const address = () => page.url().replaceAll("+", "%20")
+  const expectAddress = (path: string) => expect.poll(address).toBe(new URL(path, page.url()).href)
+  const nav = page.locator("#search_nav")
+  const production = `${readerPath}?show_search_work&${productionSearch}&hit_index=1&traff=w2_1&traffslut=w2_2`
+
+  // Production's own address, with bare option flags, is kept as it is.
+  await page.goto(production, { waitUntil: "networkidle" })
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+  await expectAddress(production)
+
+  // The short address of earlier Stage builds is replaced, not pushed, and the
+  // generation it named stays pinned on the history entry.
+  await page.goto(readerPath, { waitUntil: "networkidle" })
+  const entries = await page.evaluate(() => history.length)
+  await page.goto(`${readerPath}?show_search_work&q=doktor%20glas&hit=1&snapshot=gen-fixture-0001`, {
+    waitUntil: "networkidle"
+  })
+  await expectAddress(production)
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1)
+  expect(await page.evaluate(() => history.state.readerSearchSnapshot?.snapshot)).toBe("gen-fixture-0001")
+  await nav.getByRole("link", { name: "Nästa sökträff" }).click()
+  await expectAddress(`${readerPath}?show_search_work&${productionSearch}&hit_index=2&traff=w2_2&traffslut=w2_2`)
+  await page.goBack({ waitUntil: "networkidle" })
+  await expectAddress(production)
+
+  // A short address without a hit on the reading page keeps that page.
+  const otherPage = readerPath.replace("sida/-2", "sida/-1")
+  await page.goto(`${otherPage}?q=doktor%20glas&hit=1&lemma=1`, { waitUntil: "networkidle" })
+  await expectAddress(`${otherPage}?s_query=doktor%20glas&s_lbworkid=lb-reader-doktor-glas` +
+    "&s_mediatype=etext&hit_index=1&traff=w2_1&traffslut=w2_2")
+  await expect(nav).toContainText("Träff 2")
+
+  // Production's text search links are already in its format and stay so.
+  const legacy = `${readerPath}?traff=w2_1&traffslut=w2_2&s_query=doktor%20glas&s_from=0&s_to=29` +
+    "&s_word_form_only=true&s_lbworkid=lb-reader-doktor-glas&hit_index=1"
+  await page.goto(legacy, { waitUntil: "networkidle" })
+  await expect(nav).toContainText("Träff 2, sida -2")
+  await expect(page.locator("#w2_1.markee")).toHaveCount(1)
+  await expectAddress(legacy)
+  expect(problems).toEqual([])
+})
+
 test("closing mixed search state removes all search context and preserves unrelated query values", async ({
   page
 }) => {
@@ -4292,7 +4431,7 @@ test("closing mixed search state removes all search context and preserves unrela
   }))).toEqual({ bare: true, keys: ["bare"], searchReturn: null })
 })
 
-test("projects Angular work-search options onto canonical generated hit flags", async ({
+test("projects Angular work-search options onto production s_* flags", async ({
   page,
   request
 }) => {
@@ -4309,7 +4448,8 @@ test("projects Angular work-search options onto canonical generated hit flags", 
   await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
 
   await expect(page).toHaveURL(
-    `${readerPath}?show_search_work&q=glas&hit=0&snapshot=gen-fixture-0001&lemma=1&ej_modern=1`
+    `${readerPath}?show_search_work&s_query=glas&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext` +
+      "&s_include_modernized=false&hit_index=0&traff=w2_2&traffslut=w2_2"
   )
   await expect.poll(async () => (await readerHitRequests(request)).length).toBe(2)
   expect(await readerHitRequests(request)).toEqual([
@@ -4380,7 +4520,8 @@ test("work-scoped live word ids hydrate, highlight, and navigate to the next hit
   await expect(page.locator("#lb7604979_8654.markee")).toHaveCount(1)
   await expect(page.locator("#lb7604979_8658.markee")).toHaveCount(1)
   await page.locator("#search_nav").getByRole("link", { name: "Nästa sökträff" }).click()
-  await expect(page).toHaveURL(/\/WorkScopedIdsReader\/sida\/-1\/etext\?q=kyrka&hit=1&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(
+    /\/WorkScopedIdsReader\/sida\/-1\/etext\?s_query=kyrka&.*&hit_index=1&traff=lb7604979_8700&traffslut=lb7604979_\d+$/)
   await expect(page.locator("#lb7604979_8700.markee")).toHaveCount(1)
   await expect(page.locator("#search_nav")).toContainText("Träff 2, sida -1")
   expect(problems).toEqual([])
@@ -4418,7 +4559,7 @@ test("the first of several hits omits previous and keeps the exact next target",
   await expect(toolkit.getByRole("link", { name: "Föregående sökträff" })).toHaveCount(0)
   await expect(toolkit.getByRole("link", { name: "Nästa sökträff" })).toHaveAttribute(
     "href",
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-2/etext?q=doktor+glas&hit=1&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-2/etext", 1)
   )
   expect(problems).toEqual([])
 })
@@ -4437,7 +4578,7 @@ test("the last of several hits keeps the exact previous target and omits next", 
   await expect(toolkit).toContainText("Träff 5, sida -1")
   await expect(toolkit.getByRole("link", { name: "Föregående sökträff" })).toHaveAttribute(
     "href",
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext?q=doktor+glas&hit=3&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext", 3)
   )
   await expect(toolkit.getByRole("link", { name: "Nästa sökträff" })).toHaveCount(0)
   expect(problems).toEqual([])
@@ -4449,14 +4590,14 @@ test("first and last hit controls preserve raw state and push exact Reader histo
 }) => {
   const problems = captureBrowserProblems(page)
   const rawOwners = "bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F"
-  const initialQuery = `?${rawOwners}&q=doktor%20glas&hit=1`
+  const initialQuery = `?${rawOwners}&${doktorGlasHit(1)}`
   const initialEncodedPath = `${storedReaderPath}${initialQuery}`
   await page.goto(`${readerPath}${initialQuery}`, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
 
   const toolkit = page.locator("#search_nav")
   await toolkit.getByRole("button", { name: "Gå till sista träffen" }).click()
-  const lastQuery = `?${rawOwners}&q=doktor%20glas&hit=4&snapshot=gen-fixture-0001`
+  const lastQuery = `?${rawOwners}&${doktorGlasHit(4)}`
   await expect.poll(() => page.evaluate(() => location.pathname + location.search))
     .toBe(`${storedNextReaderPath}${lastQuery}`)
   await expect(toolkit).toContainText("Träff 5, sida -1")
@@ -4472,7 +4613,7 @@ test("first and last hit controls preserve raw state and push exact Reader histo
   await expect(toolkit).toContainText("Träff 2, sida -2")
 
   await toolkit.getByRole("button", { name: "Gå till första träffen" }).click()
-  const firstQuery = `?${rawOwners}&q=doktor%20glas&hit=0&snapshot=gen-fixture-0001`
+  const firstQuery = `?${rawOwners}&${doktorGlasHit(0)}`
   await expect.poll(() => page.evaluate(() => location.pathname + location.search))
     .toBe(`${storedReaderPath.replace("/sida/-2/", "/sida/-3/")}${firstQuery}`)
   await expect(toolkit).toContainText("Träff 1, sida -3")
@@ -4487,7 +4628,7 @@ test("an uncached hit-control failure reports the error without navigating", asy
   page,
   request
 }) => {
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   await request.put(`${fixture}/_reader_hit_failure`)
 
   const toolkit = page.locator("#search_nav")
@@ -4506,7 +4647,7 @@ test("direct hit input toggles and focuses, rejects bad ordinals, and pushes a v
 }) => {
   const problems = captureBrowserProblems(page)
   const rawOwners = "bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F"
-  const initialQuery = `?${rawOwners}&q=doktor%20glas&hit=1#direct-hit`
+  const initialQuery = `?${rawOwners}&${doktorGlasHit(1)}#direct-hit`
   const initialEncodedPath = `${storedReaderPath}${initialQuery}`
   await page.goto(`${readerPath}${initialQuery}`, { waitUntil: "networkidle" })
   const settledInitialPath = await page.evaluate(() => location.pathname + location.search)
@@ -4557,7 +4698,7 @@ test("direct hit input toggles and focuses, rejects bad ordinals, and pushes a v
 
   await input.fill("4")
   await submit.click()
-  const targetQuery = `?${rawOwners}&q=doktor%20glas&hit=3&snapshot=gen-fixture-0001`
+  const targetQuery = `?${rawOwners}&${doktorGlasHit(3)}`
   await expect.poll(() => page.evaluate(() => location.pathname + location.search))
     .toBe(`${storedNextReaderPath}${targetQuery}`)
   await expect(page).toHaveURL(`${storedNextReaderPath}${targetQuery}#direct-hit`)
@@ -4581,7 +4722,8 @@ test("no-hit first, last, and direct controls retain the exact Reader location",
 }) => {
   const problems = captureBrowserProblems(page)
   const rawOwners = "bare&empty=&plus=a+b&percent=a%20b&repeat=%2f&repeat=%2F"
-  await page.goto(`${readerPath}?${rawOwners}&q=inga&hit=0#no-hit`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${rawOwners}&s_query=inga&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext` +
+    "&s_word_form_only#no-hit", { waitUntil: "networkidle" })
   const settledPath = await page.evaluate(() => location.pathname + location.search + location.hash)
   await expect(page.locator("#search_nav")).toContainText("0 sökträffar")
   await request.delete(`${fixture}/_reader_hit_requests`)
@@ -4617,7 +4759,7 @@ test("direct hit lookup keeps its API window inside the maximum offset", async (
   await input.fill("1000002")
   await input.press("Enter")
 
-  await expect(page).toHaveURL(/\?q=max-direct&hit=1000001&snapshot=gen-fixture-0001$/u)
+  await expect(page).toHaveURL(/\?s_query=max-direct&.*&hit_index=1000001(?:&traff=[^&]+&traffslut=[^&]+)?$/u)
   await expect(toolkit).toContainText("Träff 1000002, sida -2")
   expect(await readerHitRequests(request)).toEqual([
     expect.objectContaining({
@@ -4635,7 +4777,7 @@ test("an obsolete direct target lookup cannot navigate after an A-B-A route cycl
   request
 }) => {
   const problems = captureBrowserProblems(page)
-  const sourcePath = `${storedReaderPath}?q=doktor%20glas&hit=1`
+  const sourcePath = `${storedReaderPath}?${doktorGlasHit(1)}`
   await page.goto(sourcePath, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
   const slowTargetKey = [
@@ -4677,7 +4819,8 @@ test("an obsolete direct target lookup cannot navigate after an A-B-A route cycl
     hit => hit.query.includes("offset=3&limit=3")
   )).toBe(true)
 
-  await navigateClient(page, `${storedReaderPath}?q=glas&hit=0`)
+  await navigateClient(page, `${storedReaderPath}?s_query=glas&s_lbworkid=lb-reader-doktor-glas` +
+    "&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2")
   await expect.poll(() => page.evaluate(() => (
     window as typeof window & { __readerDirectHitAbortSeen?: boolean }
   ).__readerDirectHitAbortSeen)).toBe(true)
@@ -4686,7 +4829,7 @@ test("an obsolete direct target lookup cannot navigate after an A-B-A route cycl
   await expect(page.locator("#search_nav")).toContainText("Träff 2, sida -2")
 
   await page.waitForTimeout(450)
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor(?:%20|\+)glas&hit=1$/)
+  await expect(page).toHaveURL(/\/sida\/-2\/etext\?s_query=doktor(?:%20|\+)glas&.*&hit_index=1&traff=w2_1&traffslut=w2_2$/)
   await expect(page.locator("#search_nav")).toContainText("Träff 2, sida -2")
   await expect(page.locator("#w2_1.markee")).toHaveCount(1)
   expect(problems).toEqual([])
@@ -4696,7 +4839,7 @@ test("closing hit view synchronously aborts a pending direct target lookup", asy
   page,
   request
 }) => {
-  const sourcePath = `${storedReaderPath}?q=doktor%20glas&hit=1`
+  const sourcePath = `${storedReaderPath}?${doktorGlasHit(1)}`
   const slowTargetKey = "lb-reader-doktor-glas|doktor glas|3|3|false|true|false|false|gen-fixture-0001"
   await request.put(`${fixture}/_reader_hit_delays`, {
     data: { [slowTargetKey]: 600 }
@@ -4747,7 +4890,7 @@ test("opening Reader source information invalidates a delayed target lookup", as
   request
 }) => {
   const problems = captureBrowserProblems(page)
-  const sourcePath = `${storedReaderPath}?q=doktor%20glas&hit=1`
+  const sourcePath = `${storedReaderPath}?${doktorGlasHit(1)}`
   await page.goto(sourcePath, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
   const slowTargetKey = [
@@ -4775,11 +4918,11 @@ test("opening Reader source information invalidates a delayed target lookup", as
     .getByRole("link", { name: "Mer om boken" }).click()
   const dialog = page.getByRole("dialog", { name: "Om boken" })
   await expect(dialog).toHaveCount(1)
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor(?:%20|\+)glas&hit=1&om-boken$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 1, "&om-boken"))
 
   await page.waitForTimeout(800)
   await expect(dialog).toHaveCount(1)
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor(?:%20|\+)glas&hit=1&om-boken$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 1, "&om-boken"))
   await expect(page.locator("#w2_1.markee")).toHaveCount(1)
   expect(problems).toEqual([])
 })
@@ -4789,28 +4932,28 @@ test("next-hit client navigation updates marker, exact history, and Back restore
   request
 }) => {
   const problems = captureBrowserProblems(page)
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
 
   await page.locator("#search_nav").getByRole("link", { name: "Nästa sökträff" }).click()
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor\+glas&hit=2&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 2))
   await expect(page.locator(".reader_main .markee")).toHaveCount(1)
   await expect(page.locator("#w2_2.markee")).toHaveCount(1)
   await expect(page.locator("#search_nav")).toContainText("Träff 3, sida -2")
-  await expect.poll(async () => (await storedPageViews(page))[0]?.url).toBe(
-    `${storedReaderPath}?q=doktor+glas&hit=2&snapshot=gen-fixture-0001`
+  await expect.poll(async () => (await storedPageViews(page))[0]?.url).toMatch(
+    doktorGlasHitPattern(storedReaderPath, 2)
   )
   expect(await readerHitRequests(request)).toEqual([
     expect.objectContaining({ path: "/v2/works/lb-reader-doktor-glas/search-hits" })
   ])
 
   await page.goBack({ waitUntil: "networkidle" })
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor\+glas&hit=1$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 1))
   await expect(page.locator(".reader_main .markee")).toHaveCount(2)
   await expect(page.locator("#w2_2.markee.flip")).toHaveCount(1)
   await expect(page.locator("#search_nav")).toContainText("Träff 2, sida -2")
-  await expect.poll(async () => (await storedPageViews(page))[0]?.url).toBe(
-    `${storedReaderPath}?q=doktor+glas&hit=1`
+  await expect.poll(async () => (await storedPageViews(page))[0]?.url).toMatch(
+    doktorGlasHitPattern(storedReaderPath, 1)
   )
   expect(problems).toEqual([])
 })
@@ -4819,10 +4962,10 @@ test("previous-hit and ordinary-page links use distinct target pages and preserv
   page
 }) => {
   const problems = captureBrowserProblems(page)
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
 
   await page.locator("#search_nav").getByRole("link", { name: "Föregående sökträff" }).click()
-  await expect(page).toHaveURL(/\/sida\/-3\/etext\?q=doktor\+glas&hit=0&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-3/etext", 0))
   await expect(page.locator(".reader-page-position")).toHaveText("-3 av 3")
   await expect(page.locator("#w1_1.markee")).toHaveCount(1)
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -3")
@@ -4835,19 +4978,19 @@ test("previous-hit and ordinary-page links use distinct target pages and preserv
   await activateReaderLink(
     page,
     "Nästa sida",
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext?q=doktor+glas&hit=1&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext", 1)
   )
-  await expect(page).toHaveURL(/\/sida\/-1\/etext\?q=doktor\+glas&hit=1&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-1/etext", 1))
   await expect(page.locator(".reader-page-position")).toHaveText("-1 av 3")
   await expect(page.locator(".reader_main .markee")).toHaveCount(0)
   await expect(page.locator("#search_nav")).toContainText("Träff 2, sida -1")
 
   await page.locator("#search_nav").getByRole("link", { name: "Nästa sökträff" }).click()
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor\+glas&hit=2&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 2))
   await expect(page.locator("#w2_2.markee")).toHaveCount(1)
 
   await page.locator("#search_nav").getByRole("link", { name: "Nästa sökträff" }).click()
-  await expect(page).toHaveURL(/\/sida\/-1\/etext\?q=doktor\+glas&hit=3&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-1/etext", 3))
   await expect(page.locator("#w3_1.markee")).toHaveCount(1)
   expect(problems).toEqual([])
 })
@@ -4856,7 +4999,7 @@ test("a delayed page fragment keeps the reader shell mounted until the new page 
   page
 }) => {
   const problems = captureBrowserProblems(page)
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   const historyBefore = await rawStoredPageViews(page)
   let releaseRequest!: () => void
   const release = new Promise<void>(resolve => { releaseRequest = resolve })
@@ -4871,10 +5014,10 @@ test("a delayed page fragment keeps the reader shell mounted until the new page 
   await activateReaderLink(
     page,
     "Nästa sida",
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext?q=doktor%20glas&hit=1&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext", 1)
   )
   await requestStarted
-  await expect(page).toHaveURL(/\/sida\/-1\/etext\?q=doktor%20glas&hit=1&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-1/etext", 1))
   await expect(page.locator(".reader-primary-loading")).toHaveCount(0)
   await expect(page.locator(".reader_main .etext.txt")).toContainText("DOKTOR GLAS")
   await expect(page.locator(".reader-page-position")).toHaveText("-2 av 3")
@@ -5006,7 +5149,7 @@ test("a failed primary Reader client request shows a bounded state without stale
       expectedReaderFailure
     ]
   })
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   const historyBefore = await rawStoredPageViews(page)
   // A known page loads its fragment directly; when that fails the Reader API
   // validates the page, and its failure is the primary Reader failure.
@@ -5028,10 +5171,10 @@ test("a failed primary Reader client request shows a bounded state without stale
   await activateReaderLink(
     page,
     "Nästa sida",
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext?q=doktor%20glas&hit=1&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext", 1)
   )
   expect((await failedResponse).status()).toBe(503)
-  await expect(page).toHaveURL(/\/sida\/-1\/etext\?q=doktor%20glas&hit=1&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-1/etext", 1))
   await expect(page.locator(".reader-primary-error")).toHaveText(
     "Läsarsidan kunde inte hämtas."
   )
@@ -5054,7 +5197,7 @@ test("a public hit failure stays local to the hydrated Reader", async ({ page, r
   const problems = captureBrowserProblems(page, {
     httpErrors: [{ method: "GET", status: 503, url: failedHitUrl }]
   })
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   await request.delete(`${fixture}/_reader_hit_requests`)
   await request.put(`${fixture}/_reader_hit_failure`)
 
@@ -5064,7 +5207,7 @@ test("a public hit failure stays local to the hydrated Reader", async ({ page, r
   })
   await page.locator("#search_nav").getByRole("link", { name: "Nästa sökträff" }).click()
   expect((await failedResponse).status()).toBe(503)
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=doktor\+glas&hit=2&snapshot=gen-fixture-0001$/)
+  await expect(page).toHaveURL(doktorGlasHitPattern("/sida/-2/etext", 2))
   await expect(page.locator(".reader_main .etext.txt")).toContainText("DOKTOR GLAS")
   await expect(page.locator(".reader-search-message")).toHaveText(
     "Sökträffen kunde inte hämtas."
@@ -5150,11 +5293,11 @@ test("a delayed obsolete public hit response cannot overwrite a later client rou
     })
   })
 
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=glas&hit=0$/)
+  await expect(page).toHaveURL(/\/sida\/-2\/etext\?s_query=glas&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2$/)
   await expect(page.locator("#search_nav")).toContainText("Träff 1, sida -2")
   await expect(page.locator(".reader_main .markee")).toHaveCount(1)
   await page.waitForTimeout(450)
-  await expect(page).toHaveURL(/\/sida\/-2\/etext\?q=glas&hit=0$/)
+  await expect(page).toHaveURL(/\/sida\/-2\/etext\?s_query=glas&s_lbworkid=lb-reader-doktor-glas&s_mediatype=etext&s_word_form_only&hit_index=0&traff=w2_2&traffslut=w2_2$/)
   await expect(page.locator("#search_nav")).toContainText("1 sökträff")
   await expect(page.locator(".reader_main .markee")).toHaveCount(1)
   expect(await page.evaluate(() => (
@@ -5449,7 +5592,7 @@ test("return link is absent without a validated Search origin", async ({ page })
     name: "Tillbaka till sökningen"
   })).toHaveCount(0)
 
-  await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
+  await page.goto(`${readerPath}?${doktorGlasHit(1)}`, { waitUntil: "networkidle" })
   await expect(page.locator("#search_nav")).toBeVisible()
   await expect(page.locator("#search_nav").getByRole("link", {
     name: "Tillbaka till sökningen"
@@ -5750,7 +5893,8 @@ test("a rejected queued page push is contained and the next paging intent recove
   page
 }) => {
   const problems = captureBrowserProblems(page)
-  const rawQuery = "?bare&repeat=%2f&repeat=%2F&q=inga&hit=0"
+  const rawQuery = "?bare&repeat=%2f&repeat=%2F&s_query=inga&s_lbworkid=lb-reader-doktor-glas" +
+    "&s_mediatype=etext&s_word_form_only"
   await page.goto(`${readerPath}${rawQuery}`, { waitUntil: "networkidle" })
   const initialBrowserPath = await page.evaluate(() => window.location.pathname + window.location.search)
   const historyBefore = await page.evaluate(() => window.history.state)
@@ -5781,7 +5925,7 @@ test("a rejected queued page push is contained and the next paging intent recove
 
   await page.keyboard.press("n")
   await expect(page).toHaveURL(
-    `/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext${rawQuery}&snapshot=gen-fixture-0001`
+    `/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-1/etext${rawQuery}`
   )
   expect(problems).toEqual([])
 })
@@ -5950,7 +6094,7 @@ test("a bare page-position track click previews its integer and commits once", a
 test("page-position slider keeps search-hit state and has explicit-count edge behavior", async ({
   page
 }) => {
-  await page.goto(`${countedSliderReaderPath}?q=doktor%20glas&hit=1`, {
+  await page.goto(`${countedSliderReaderPath}?${doktorGlasHit(1)}`, {
     waitUntil: "networkidle"
   })
   const hitSlider = page.getByRole("slider", { name: "Gå till sida" })
@@ -5967,7 +6111,7 @@ test("page-position slider keeps search-hit state and has explicit-count edge be
   await page.keyboard.down("End")
   await page.keyboard.up("End")
   await expect(page).toHaveURL(
-    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/CountedSliderReader/sida/-1/etext?q=doktor%20glas&hit=1&snapshot=gen-fixture-0001"
+    doktorGlasHitPattern("/f%C3%B6rfattare/S%C3%B6derbergH/titlar/CountedSliderReader/sida/-1/etext", 1)
   )
 
   await page.goto(readerPath, { waitUntil: "networkidle" })
@@ -6037,7 +6181,7 @@ test("page-position slider clears committed drafts across A-B-A and aligns the h
   await expect(slider).toHaveValue("2")
   await expect(page.locator(".reader-context .rz-bubble.rz-model-value")).toHaveCount(0)
 
-  await page.goto(`${countedSliderReaderPath}?q=doktor%20glas&hit=1`, {
+  await page.goto(`${countedSliderReaderPath}?${doktorGlasHit(1)}`, {
     waitUntil: "networkidle"
   })
   const hitSlider = page.getByRole("slider", { name: "Gå till sida" })
