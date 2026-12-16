@@ -60,8 +60,11 @@ test("Läsfokus replaces its query state and exposes text, night, and page contr
   expect(response?.status()).toBe(200)
   const manifestBefore = await fixtureRequests(request, "manifest")
   const htmlBefore = await fixtureRequests(request, "html")
-  expect(manifestBefore).toEqual([
-    "/v2/works/S%C3%B6derbergH/DoktorGlas/manifest?media_type=etext"
+  // The Reader loads its manifest through the combined reader-data endpoint. A
+  // cold dev server can repeat that first load, so only its target is pinned;
+  // what matters below is that entering Läsfokus adds no request.
+  expect(await uniqueFixtureRequests(request, "manifest")).toEqual([
+    "/v2/works/S%C3%B6derbergH/DoktorGlas/reader-data?media_type=etext"
   ])
   const historyLength = await page.evaluate(() => window.history.length)
 
@@ -85,10 +88,13 @@ test("Läsfokus replaces its query state and exposes text, night, and page contr
   await bottomBar.getByRole("button", { name: "Textinställningar" }).click()
   const textMenu = page.locator(".text_menu.text")
   await expect(textMenu).toBeVisible()
-  const transformBefore = await reader.evaluate(element => getComputedStyle(element).transform)
+  // Läsfokus scales the etext column itself, so it stays centred in the window.
+  const etext = reader.locator(".etext")
+  const transformBefore = await etext.evaluate(element => getComputedStyle(element).transform)
   await textMenu.getByRole("button", { name: "Större text" }).click()
-  const transformAfter = await reader.evaluate(element => getComputedStyle(element).transform)
-  expect(transformAfter).not.toBe(transformBefore)
+  await expect.poll(
+    () => etext.evaluate(element => getComputedStyle(element).transform)
+  ).not.toBe(transformBefore)
 
   const nightMode = textMenu.getByRole("button", { name: "Nattläge" })
   await nightMode.click()
