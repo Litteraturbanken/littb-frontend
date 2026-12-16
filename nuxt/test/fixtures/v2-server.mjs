@@ -1593,14 +1593,28 @@ function libraryAllAuthor(authorId, nameForIndex, birthYear = null, deathYear = 
 
 function libraryAllText({
   title, shortTitle = title, year, author, titleId, pageName = "1", mediaType = "etext",
-  highlights = []
+  highlights = [], sourceLabel = "roman", mediaTypeAmbiguous = false
 }) {
   return {
-    kind: "text", index: mediaType, source_label: "roman", title,
+    kind: "text", index: mediaType, source_label: sourceLabel, title,
     short_title: shortTitle, imprint_year: year, reader_author_id: author.author_id,
     title_id: titleId, page_name: pageName, media_type: mediaType, main_author: author,
-    highlights
+    media_type_ambiguous: mediaTypeAmbiguous, highlights
   }
+}
+
+const brennerAuthor = {
+  author_id: "BrennerSE", full_name: "Sophia Elisabeth Brenner", surname: "Brenner",
+  role: "author", birth_year: "1659", death_year: "1730"
+}
+
+// Production /bibliotek?filter=brenner%20poetiske: the old relevance list grouped the
+// page by titlepath + lbworkid and labelled every edition of a repeated work.
+function brennerEdition(shortTitle, titleId, mediaType, year, mediaTypeAmbiguous) {
+  return libraryAllText({
+    title: `${shortTitle} (fullständig titel)`, shortTitle, year, author: brennerAuthor,
+    titleId, pageName: "-4", mediaType, sourceLabel: "diktsamling", mediaTypeAmbiguous
+  })
 }
 
 function libraryBrowseItem({
@@ -1798,6 +1812,20 @@ function libraryAllResponse(query, page) {
   }
 
   if (query === "inga") return { mode: "all", total_hits: 0, items: [] }
+  if (query === "brenner poetiske") {
+    return {
+      mode: "all", total_hits: 7,
+      items: [
+        brennerEdition("Poetiske Dikter 2", "PoetiskeDikter2", "faksimil", "1732", true),
+        brennerEdition("Poetiske Dikter 2", "PoetiskeDikter2", "etext", "1732", true),
+        brennerEdition("Poetiske Dikter 1", "PoetiskeDikter1", "etext", "1713", true),
+        brennerEdition("Poetiske Dikter 1", "PoetiskeDikter1", "faksimil", "1713", true),
+        brennerEdition("Samlade dikter I:1", "SamladeDikter", "faksimil", "2009", true),
+        brennerEdition("Samlade dikter II:1", "SamladeDikterII", "faksimil", "2017", false),
+        { kind: "pdf", source_label: "diktsamling", title: "Samlade dikter I:1", short_title: "Samlade dikter I:1", imprint_year: "2009", work_id: "lb11625223", main_author: brennerAuthor, media_type_ambiguous: true, highlights: [] }
+      ]
+    }
+  }
   if (query === "Röda rummet") {
     return {
       mode: "all", total_hits: 1,

@@ -527,6 +527,40 @@ test("keeps all production-shaped rows when a presentation has no article author
   await expect(row.locator("td").nth(3)).toHaveText("")
 })
 
+test("labels the media type of works that appear in more than one edition on the page", async ({
+  page
+}) => {
+  await page.goto("/bibliotek?filter=brenner%20poetiske", { waitUntil: "networkidle" })
+  await page.locator('[data-library-mounted="true"]').waitFor({ state: "attached" })
+
+  const rows = page.locator("[data-library-result]")
+  await expect(rows).toHaveCount(7)
+  const rowLabels = await rows.evaluateAll(elements => elements.map(element => {
+    const title = element.querySelector("[data-library-result-title]")?.textContent?.trim()
+    const label = element.querySelector("[data-library-media-type]")?.textContent
+    return label ? `${title} ${label}` : title
+  }))
+  expect(rowLabels).toEqual([
+    "Poetiske Dikter 2 (faksimil)",
+    "Poetiske Dikter 2 (etext)",
+    "Poetiske Dikter 1 (etext)",
+    "Poetiske Dikter 1 (faksimil)",
+    "Samlade dikter I:1 (faksimil)",
+    "Samlade dikter II:1",
+    "Samlade dikter I:1 (pdf)"
+  ])
+
+  // The label sits beside the title link, not inside its accessible name.
+  const labelled = rows.first()
+  await expect(labelled.getByRole("link", { name: "Poetiske Dikter 2", exact: true }))
+    .toHaveAttribute("href", /\/sida\/-4\/faksimil$/u)
+  const titleBox = await labelled.locator("[data-library-result-title]").boundingBox()
+  const labelBox = await labelled.locator("[data-library-media-type]").boundingBox()
+  expect(titleBox && labelBox && labelBox.x >= titleBox.x + titleBox.width).toBe(true)
+  expect(titleBox && labelBox && Math.abs(labelBox.y + labelBox.height - (titleBox.y + titleBox.height)))
+    .toBeLessThan(4)
+})
+
 test("hydrates unsafe external results as visible inert text while preserving safe links", async ({
   page
 }) => {

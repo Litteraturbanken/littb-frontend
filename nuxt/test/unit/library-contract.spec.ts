@@ -133,6 +133,7 @@ describe("typed Library boundary", () => {
           kind: "text",
           index: "etext-part",
           media_type: "etext",
+          media_type_ambiguous: false,
           page_name: "12",
           reader_author_id: "LagerlofS",
           title_id: "GostaBerlingsSaga",
@@ -154,6 +155,7 @@ describe("typed Library boundary", () => {
           source_label: "PDF",
           imprint_year: null,
           main_author: author,
+          media_type_ambiguous: false,
           highlights: []
         }
       ]
@@ -171,6 +173,51 @@ describe("typed Library boundary", () => {
       { text: "Selma ", hit: false },
       { text: "Lagerlöf", hit: true }
     ] }])
+  })
+
+  test("labels the media type only of editions the API marks as ambiguous", () => {
+    const text = (mediaType: "etext" | "faksimil", ambiguous: boolean) => ({
+      kind: "text" as const,
+      index: mediaType,
+      media_type: mediaType,
+      media_type_ambiguous: ambiguous,
+      page_name: "-4",
+      reader_author_id: "BrennerSE",
+      title_id: "PoetiskeDikter2",
+      title: "Andra Delen Af Sophiæ Elisabeth Brenners Poetiske Dikter",
+      short_title: "Poetiske Dikter 2",
+      source_label: "diktsamling",
+      imprint_year: "1732",
+      main_author: author,
+      highlights: []
+    })
+    const pdf = (ambiguous: boolean) => ({
+      kind: "pdf" as const,
+      work_id: "lb11625223",
+      title: "Samlade dikter I:1",
+      short_title: "Samlade dikter I:1",
+      source_label: "diktsamling",
+      imprint_year: "2009",
+      main_author: author,
+      media_type_ambiguous: ambiguous,
+      highlights: []
+    })
+    const view = toLibrarySearchView({
+      mode: "all",
+      total_hits: 5,
+      items: [text("faksimil", true), text("etext", true), text("faksimil", false), pdf(true), pdf(false)]
+    } satisfies LibrarySearchResponse)
+    if (view.mode !== "all") throw new Error("expected all view")
+    expect(view.response.data.map(item => item.mediaTypeLabel))
+      .toEqual(["faksimil", "etext", "", "pdf", ""])
+    // Older API responses without the flag never show a label.
+    const legacy = toLibrarySearchView({
+      mode: "all",
+      total_hits: 1,
+      items: [{ ...text("etext", false), media_type_ambiguous: undefined as unknown as boolean }]
+    })
+    if (legacy.mode !== "all") throw new Error("expected all view")
+    expect(legacy.response.data[0].mediaTypeLabel).toBe("")
   })
 
   test.each([

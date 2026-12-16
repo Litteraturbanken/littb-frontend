@@ -1770,6 +1770,11 @@ export interface components {
              */
             kind: "pdf";
             main_author: components["schemas"]["LibraryAuthor"];
+            /**
+             * Media Type Ambiguous
+             * @default false
+             */
+            media_type_ambiguous: boolean;
             /** Short Title */
             short_title: string | null;
             /** Source Label */
@@ -1839,6 +1844,11 @@ export interface components {
              * @enum {string}
              */
             media_type: "etext" | "faksimil";
+            /**
+             * Media Type Ambiguous
+             * @default false
+             */
+            media_type_ambiguous: boolean;
             /** Page Name */
             page_name: string;
             /** Reader Author Id */

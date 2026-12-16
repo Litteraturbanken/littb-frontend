@@ -169,6 +169,7 @@ const highlightedTextResult = {
   title_id: "RodaRummet",
   page_name: "1",
   media_type: "etext",
+  media_type_ambiguous: false,
   main_author: nullableAuthor,
   highlights: [{
     segments: [

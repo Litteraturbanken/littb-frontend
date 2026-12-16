@@ -46,6 +46,8 @@ export type LibraryResult = {
   authorBirth: number
   fullTitle: string
   authorContribution: "" | "(red.)" | "(ill.)"
+  /** Shown as "(etext)" etc. when the page holds another edition of the same work. */
+  mediaTypeLabel: "" | "etext" | "faksimil" | "pdf"
   highlights: LibraryHighlightFragment[]
 }
 
@@ -149,6 +151,7 @@ function baseResult(
     authorBirth: 0,
     fullTitle: "",
     authorContribution: "",
+    mediaTypeLabel: "",
     highlights
   }
 }
@@ -171,7 +174,8 @@ function mapTextItem(item: Extract<AllItem, { kind: "text" }>): LibraryResult {
     secondaryAuthor: item.main_author.full_name ?? "",
     authorHref: authorHref(item.main_author.author_id),
     fullTitle: item.title,
-    authorContribution: contribution(item.main_author.role)
+    authorContribution: contribution(item.main_author.role),
+    mediaTypeLabel: item.media_type_ambiguous ? item.media_type : ""
   }
 }
 
@@ -187,7 +191,8 @@ function mapPdfItem(item: Extract<AllItem, { kind: "pdf" }>): LibraryResult {
     secondaryAuthor: item.main_author.full_name ?? "",
     authorHref: authorHref(item.main_author.author_id),
     fullTitle: item.title,
-    authorContribution: contribution(item.main_author.role)
+    authorContribution: contribution(item.main_author.role),
+    mediaTypeLabel: item.media_type_ambiguous ? "pdf" : ""
   }
 }
 

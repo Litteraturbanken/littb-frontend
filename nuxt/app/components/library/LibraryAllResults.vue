@@ -10,6 +10,7 @@ import {
 } from "../../lib/library/component-models"
 import type { RelevanceSortKey } from "~/lib/library/navigation"
 import type { LibraryResponse } from "~/lib/library/page-results"
+import type { LibraryResult } from "~/lib/library/view-model"
 import LibraryPagination from "./LibraryPagination.vue"
 
 const props = defineProps<{
@@ -29,6 +30,17 @@ const imprintYearTargetsByYear = computed(
     () => new Map(props.imprintYearTargets.map(target => [target.year, target.to]))
 )
 const sortDirectionId = `library-all-sort-direction-${useId()}`
+
+const titleLinkTruncation = "whitespace-nowrap overflow-hidden text-ellipsis"
+
+function titleLinkClass(item: LibraryResult): string | undefined {
+    if (!item.fullTitle) return undefined
+    // With a media-type label the wrapper owns the width, so the title shrinks
+    // and the label stays visible beside it.
+    return item.mediaTypeLabel
+        ? `min-w-0 ${titleLinkTruncation}`
+        : `block max-w-[calc(100vw-2rem)] lg:max-w-[32rem] ${titleLinkTruncation}`
+}
 
 function hasImprintYearTarget(year: string): boolean {
     return imprintYearTargetsByYear.value.has(year)
@@ -101,66 +113,72 @@ function imprintYearTo(year: string): RouteLocationRaw {
                             }}</span>
                         </td>
                         <td class="order-2 min-w-0">
-                            <span v-if="!item.primaryHref">{{ item.primaryLabel }}</span>
-                            <a
-                                v-else-if="item.download || !isNuxtInternalHref(item.primaryHref)"
-                                :href="item.primaryHref"
-                                :download="item.download || undefined"
-                                :data-library-author-name="item.index === 'author' || undefined"
-                                :data-library-result-title="item.fullTitle ? '' : undefined"
-                                :title="
-                                    item.fullTitle && item.fullTitle !== item.primaryLabel
-                                        ? item.fullTitle
-                                        : undefined
-                                "
+                            <div
                                 :class="
-                                    item.fullTitle
-                                        ? 'block max-w-[calc(100vw-2rem)] lg:max-w-[32rem] whitespace-nowrap overflow-hidden text-ellipsis'
+                                    item.mediaTypeLabel
+                                        ? 'flex items-baseline max-w-[calc(100vw-2rem)] lg:max-w-[32rem]'
                                         : undefined
                                 "
                             >
-                                <template v-if="item.index === 'author'">
-                                    <span class="surname">{{ item.authorSurname }}</span
-                                    ><span v-if="item.authorGivenNames">,</span>
-                                    {{ item.authorGivenNames }}
-                                    <span
-                                        v-if="item.mobileYearLabel"
-                                        data-library-author-mobile-years
-                                        class="lg:hidden"
-                                        >{{ item.mobileYearLabel }}</span
-                                    >
-                                </template>
-                                <template v-else>{{ item.primaryLabel }}</template>
-                            </a>
-                            <NuxtLink
-                                v-else
-                                :to="canonicalNuxtHref(item.primaryHref)"
-                                :data-library-author-name="item.index === 'author' || undefined"
-                                :data-library-result-title="item.fullTitle ? '' : undefined"
-                                :title="
-                                    item.fullTitle && item.fullTitle !== item.primaryLabel
-                                        ? item.fullTitle
-                                        : undefined
-                                "
-                                :class="
-                                    item.fullTitle
-                                        ? 'block max-w-[calc(100vw-2rem)] lg:max-w-[32rem] whitespace-nowrap overflow-hidden text-ellipsis'
-                                        : undefined
-                                "
-                            >
-                                <template v-if="item.index === 'author'">
-                                    <span class="surname">{{ item.authorSurname }}</span
-                                    ><span v-if="item.authorGivenNames">,</span>
-                                    {{ item.authorGivenNames }}
-                                    <span
-                                        v-if="item.mobileYearLabel"
-                                        data-library-author-mobile-years
-                                        class="lg:hidden"
-                                        >{{ item.mobileYearLabel }}</span
-                                    >
-                                </template>
-                                <template v-else>{{ item.primaryLabel }}</template>
-                            </NuxtLink>
+                                <span v-if="!item.primaryHref">{{ item.primaryLabel }}</span>
+                                <a
+                                    v-else-if="item.download || !isNuxtInternalHref(item.primaryHref)"
+                                    :href="item.primaryHref"
+                                    :download="item.download || undefined"
+                                    :data-library-author-name="item.index === 'author' || undefined"
+                                    :data-library-result-title="item.fullTitle ? '' : undefined"
+                                    :title="
+                                        item.fullTitle && item.fullTitle !== item.primaryLabel
+                                            ? item.fullTitle
+                                            : undefined
+                                    "
+                                    :class="titleLinkClass(item)"
+                                >
+                                    <template v-if="item.index === 'author'">
+                                        <span class="surname">{{ item.authorSurname }}</span
+                                        ><span v-if="item.authorGivenNames">,</span>
+                                        {{ item.authorGivenNames }}
+                                        <span
+                                            v-if="item.mobileYearLabel"
+                                            data-library-author-mobile-years
+                                            class="lg:hidden"
+                                            >{{ item.mobileYearLabel }}</span
+                                        >
+                                    </template>
+                                    <template v-else>{{ item.primaryLabel }}</template>
+                                </a>
+                                <NuxtLink
+                                    v-else
+                                    :to="canonicalNuxtHref(item.primaryHref)"
+                                    :data-library-author-name="item.index === 'author' || undefined"
+                                    :data-library-result-title="item.fullTitle ? '' : undefined"
+                                    :title="
+                                        item.fullTitle && item.fullTitle !== item.primaryLabel
+                                            ? item.fullTitle
+                                            : undefined
+                                    "
+                                    :class="titleLinkClass(item)"
+                                >
+                                    <template v-if="item.index === 'author'">
+                                        <span class="surname">{{ item.authorSurname }}</span
+                                        ><span v-if="item.authorGivenNames">,</span>
+                                        {{ item.authorGivenNames }}
+                                        <span
+                                            v-if="item.mobileYearLabel"
+                                            data-library-author-mobile-years
+                                            class="lg:hidden"
+                                            >{{ item.mobileYearLabel }}</span
+                                        >
+                                    </template>
+                                    <template v-else>{{ item.primaryLabel }}</template>
+                                </NuxtLink>
+                                <span
+                                    v-if="item.mediaTypeLabel"
+                                    data-library-media-type
+                                    class="text-xs sc shrink-0 whitespace-nowrap ml-1"
+                                    >(<span class="text-primary">{{ item.mediaTypeLabel }}</span>)</span
+                                >
+                            </div>
                             <ul v-if="item.highlights.length" class="highlight list-none p-0 m-0">
                                 <li
                                     v-for="(fragment, fragmentIndex) in item.highlights"
