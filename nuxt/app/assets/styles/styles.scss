@@ -2584,8 +2584,9 @@ body > .header {
             transition: height 200ms cubic-bezier(0.420, 0.000, 0.580, 1.000)
         }
         .links {
-
-            margin-top : 0.5em;
+            // Padding, not margin: a top margin would collapse out of the
+            // wipe-animated .collapse-content and shift the rows below.
+            padding-top : 0.5em;
             // margin-left: 3em;
             @include small-caps();
 
