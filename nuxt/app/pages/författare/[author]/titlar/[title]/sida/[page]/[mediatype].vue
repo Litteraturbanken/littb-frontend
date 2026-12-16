@@ -49,6 +49,7 @@ import {
 } from "~/lib/reader-keyboard-navigation"
 import { readerTitleTooltipDirective } from "~/lib/reader-title-tooltip"
 import {
+  decodedWorkSearchQueryKey,
   readerSearchNeutralFullPath,
   nextWorkSearchOptions,
   rememberWorkSearchSnapshot,
@@ -80,14 +81,12 @@ import {
   readerDialogNeutralFullPath,
   readerFullPathWithFragment,
   readerFullPathWithQueryValue,
-  readerHitHref,
   readerMediaFullPath,
   readerPartAuthorKey,
   readerPageFullPath,
   readerSourceInfoHref,
   readerSourceInfoIsOpen,
-  readerSourceInfoNeutralFullPath,
-  type ReaderRouteQuery
+  readerSourceInfoNeutralFullPath
 } from "~/lib/reader-routes"
 
 definePageMeta({
@@ -157,7 +156,8 @@ function browserFullPath(): string {
 function navigateRawFullPath(
   fullPath: string,
   replace: boolean,
-  previousFullPath = browserFullPath()
+  previousFullPath = browserFullPath(),
+  entryState: Record<string, unknown> = {}
 ): Promise<void> {
   if (!import.meta.client) {
     return (replace ? router.replace(fullPath) : router.push(fullPath))
@@ -176,6 +176,7 @@ function navigateRawFullPath(
       if (replace) {
         state = {
           ...currentState,
+          ...entryState,
           current: fullPath,
           replaced: true
         }
@@ -191,6 +192,7 @@ function navigateRawFullPath(
           previousFullPath
         )
         state = {
+          ...entryState,
           back: previousFullPath,
           current: fullPath,
           forward: null,
@@ -297,17 +299,45 @@ function canonicalHitIndex(value: string): number | null {
   return Math.max(hit - 1, 0) <= maximumHitOffset ? hit : null
 }
 
+// Production writes its search options as bare flags (?s_word_form_only); its
+// text search links spell them out (=true, or =false to turn one off).
+function productionSearchFlag(key: string, fallback: boolean): boolean | null {
+  const value = route.query[key]
+  if (value === undefined) return fallback
+  if (value === null || value === "true") return true
+  return value === "false" ? false : null
+}
+
+function parseProductionSearchState(): CanonicalSearchState | null {
+  if (!reader.value || !selectedHitRouteMatchesReader(reader.value)) return null
+  const query = route.query.s_query
+  // Production leaves hit_index out when a search has no hits.
+  const rawHit = route.query.hit_index === undefined ? "0" : route.query.hit_index
+  const wordFormOnly = productionSearchFlag("s_word_form_only", false)
+  const includeOlderSpellings = productionSearchFlag("s_include_modernized", true)
+  const prefix = productionSearchFlag("s_prefix", false)
+  const suffix = productionSearchFlag("s_suffix", false)
+  if (typeof query !== "string" || typeof rawHit !== "string" || wordFormOnly === null ||
+    includeOlderSpellings === null || prefix === null || suffix === null) return null
+  if (query.trim().length < 1 || query.length > 200) return null
+  const snapshot = route.query.snapshot ?? null
+  if (snapshot !== null && !isTextSearchSnapshot(snapshot)) return null
+  const hit = canonicalHitIndex(rawHit)
+  if (hit === null) return null
+  return Object.freeze({
+    query, hit, snapshot, wordForms: !wordFormOnly, includeOlderSpellings, prefix, suffix
+  })
+}
+
 function parseCanonicalSearchState(): CanonicalSearchState | null {
+  // Production's s_query/s_* address is the reader's own format. The short
+  // q/hit/snapshot address earlier Stage builds wrote is still read, and is
+  // rewritten to the production format once its hit has loaded.
+  if (route.query.q === undefined && route.query.hit === undefined) return parseProductionSearchState()
   if (!canonicalQueryValuesAreScalar() || !canonicalSearchFlagsAreValid()) return null
 
-  const legacy = route.query.q === undefined && route.query.hit === undefined
-  if (legacy && (!reader.value || !selectedHitRouteMatchesReader(reader.value))) return null
-  const rawQuery = legacy ? route.query.s_query : route.query.q
-  const rawHit = legacy ? route.query.hit_index : route.query.hit
-  if (legacy && ["s_word_form_only", "s_include_modernized", "s_prefix", "s_suffix"].some(key => {
-    const value = route.query[key]
-    return value !== undefined && value !== "true" && value !== "false"
-  })) return null
+  const rawQuery = route.query.q
+  const rawHit = route.query.hit
   if (typeof rawQuery !== "string" || typeof rawHit !== "string") return null
 
   const query = rawQuery
@@ -321,24 +351,11 @@ function parseCanonicalSearchState(): CanonicalSearchState | null {
     query,
     hit,
     snapshot,
-    wordForms: legacy ? route.query.s_word_form_only !== "true" : route.query.lemma === "1",
-    includeOlderSpellings: legacy ? route.query.s_include_modernized !== "false" : route.query.ej_modern !== "1",
-    prefix: legacy ? route.query.s_prefix === "true" : route.query.prefix === "1",
-    suffix: legacy ? route.query.s_suffix === "true" : route.query.suffix === "1"
+    wordForms: route.query.lemma === "1",
+    includeOlderSpellings: route.query.ej_modern !== "1",
+    prefix: route.query.prefix === "1",
+    suffix: route.query.suffix === "1"
   })
-}
-
-function preservedQuery(): ReaderRouteQuery {
-  return Object.fromEntries(
-    Object.entries(route.query)
-      .filter(([key]) => key !== "innehall" && key !== "om-boken")
-      .map(([key, value]) => [
-        key,
-        Array.isArray(value)
-          ? value.map(item => item ?? "")
-          : value ?? ""
-      ])
-  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -807,10 +824,13 @@ const focusReaderStyle = computed(() => focusMode.value && etextReader.value
 const ocrMode = computed(() => Boolean(
   explicitOcrRequested.value && facsimileReader.value?.ocrOverlay
 ))
+// history.state is not reactive; bumped when the pinned generation is replaced.
+const rememberedSearchSnapshotVersion = ref(0)
 const searchState = computed(() => {
   const current = readerPage.value
   if (!current?.searchable) return null
   const state = parseCanonicalSearchState()
+  void rememberedSearchSnapshotVersion.value
   if (!state || state.snapshot !== null || !import.meta.client) return state
   const snapshot = restoredWorkSearchSnapshot(window.history.state,
     workSearchSnapshotIdentity(current.workId, current.mediaType, state))
@@ -822,15 +842,6 @@ const searchReturnHref = computed(() => parseTextSearchReturnHref(
 const hasActiveSearchOrigin = computed(() => searchReturnHref.value !== null &&
   typeof route.query.q === "string" && typeof route.query.hit === "string"
 )
-const pageQuery = computed(() => {
-  const query = preservedQuery()
-  if (searchState.value && route.query.q !== undefined) {
-    query.q = searchState.value.query
-    query.hit = String(searchState.value.hit)
-    if (hitResponse.value) query.snapshot = hitResponse.value.snapshot
-  }
-  return query
-})
 const searchNavigationFullPath = computed(() => {
   const snapshot = hitResponse.value?.snapshot ?? searchState.value?.snapshot
   return route.query.q !== undefined && snapshot && route.query.snapshot === undefined
@@ -1128,15 +1139,35 @@ async function recoverSavedSearch(
   })
 }
 
-function recoveredSearchPath(snapshot: string, hit: WorkSearchHit | null): string {
-  let path = readerFullPathWithQueryValue(rawFullPath.value, "snapshot", snapshot)
-  if (hit) {
-    path = readerFullPathWithQueryValue(path, "hit", String(hit.index))
-    if (route.query.hit_index !== undefined) path = readerFullPathWithQueryValue(path, "hit_index", String(hit.index))
-    if (route.query.traff !== undefined) path = readerFullPathWithQueryValue(path, "traff", hit.start_word_id)
-    if (route.query.traffslut !== undefined) path = readerFullPathWithQueryValue(path, "traffslut", hit.end_word_id)
+function pinWorkSearchSnapshot(state: CanonicalSearchState, snapshot: string): void {
+  const current = reader.value
+  if (!import.meta.client || !current) return
+  rememberWorkSearchSnapshot(window.history,
+    workSearchSnapshotIdentity(current.workId, current.mediaType, state), snapshot)
+  rememberedSearchSnapshotVersion.value += 1
+}
+
+// Production addresses carry no generation: the recovered one is pinned on the
+// history entry, as an unpinned address's first generation is.
+function recoveredSearchPath(
+  state: CanonicalSearchState, snapshot: string, hit: WorkSearchHit | null
+): string {
+  let path = rawFullPath.value
+  if (route.query.snapshot !== undefined) {
+    path = readerFullPathWithQueryValue(path, "snapshot", snapshot)
+  } else {
+    pinWorkSearchSnapshot(state, snapshot)
   }
-  return path
+  if (!hit) return path
+  if (route.query.q !== undefined) return readerFullPathWithQueryValue(path, "hit", String(hit.index))
+  return withWorkSearchHitQuery(path, hit)
+}
+
+async function applyRecoveredSearch(
+  state: CanonicalSearchState, snapshot: string, hit: WorkSearchHit | null
+): Promise<void> {
+  const path = recoveredSearchPath(state, snapshot, hit)
+  if (path !== rawFullPath.value) await navigateRawFullPath(path, true, rawFullPath.value)
 }
 
 // The selected page and hit are cursors inside a search, not a new search.
@@ -1219,7 +1250,8 @@ const hitFetch = await useAsyncData(
 onMounted(() => {
   watch(hitFetch.data, value => {
     if (value?.status !== "recovered" || value.identity !== hitSearchIdentity.value) return
-    void navigateRawFullPath(recoveredSearchPath(value.snapshot, value.hit), true, rawFullPath.value)
+    const state = searchState.value
+    if (state) void applyRecoveredSearch(state, value.snapshot, value.hit)
   }, { immediate: true })
 })
 
@@ -1481,7 +1513,7 @@ async function fetchHitAtIndex(
     const recovered = await recoverSavedSearch(currentReader, state, signal,
       workSearchHitAt(response.items, state.hit))
     if (signal.aborted || !hitLookupIsCurrent(context)) return null
-    await navigateRawFullPath(recoveredSearchPath(recovered.snapshot, recovered.hit), true, rawFullPath.value)
+    await applyRecoveredSearch(state, recovered.snapshot, recovered.hit)
     return null
   }
   if (result.error || !isExpectedHitResponse(
@@ -1516,33 +1548,50 @@ async function hitAtIndex(index: number, signal: AbortSignal): Promise<WorkSearc
   }
 }
 
-function rawHitFullPath(hit: WorkSearchHit, sourceFullPath = rawFullPath.value): string {
-  const pagePath = isExactWorkSearchHit(hit)
-    ? readerPageFullPath(sourceFullPath, hit.page_name)
-    : sourceFullPath
-  const fragmentIndex = pagePath.indexOf("#")
-  const fragment = fragmentIndex < 0 ? "" : pagePath.slice(fragmentIndex)
-  const beforeHash = fragmentIndex < 0 ? pagePath : pagePath.slice(0, fragmentIndex)
+// Like production, the selected hit is hit_index, and its first and last words
+// (which are highlighted) are traff/traffslut, each updated where it stands.
+function withWorkSearchHitQuery(fullPath: string, hit: WorkSearchHit): string {
+  const fragmentIndex = fullPath.indexOf("#")
+  const fragment = fragmentIndex < 0 ? "" : fullPath.slice(fragmentIndex)
+  const beforeHash = fragmentIndex < 0 ? fullPath : fullPath.slice(0, fragmentIndex)
   const queryIndex = beforeHash.indexOf("?")
-  const sourceQuery = new URLSearchParams(queryIndex < 0 ? "" : beforeHash.slice(queryIndex + 1))
-  const legacy = !sourceQuery.has("q") && sourceQuery.has("s_query")
-  const replacements = new Map<string, string>([[legacy ? "hit_index" : "hit", String(hit.index)]])
-  if (!legacy && sourceFullPath === rawFullPath.value && hitResponse.value) {
-    replacements.set("snapshot", hitResponse.value.snapshot)
-  }
-  if ((legacy || facsimileReader.value) && isExactWorkSearchHit(hit)) {
+  const replacements = new Map<string, string>([["hit_index", String(hit.index)]])
+  if (isExactWorkSearchHit(hit)) {
     replacements.set("traff", hit.highlight.from_word_id)
     replacements.set("traffslut", hit.highlight.to_word_id)
-    replacements.set("hit_index", String(hit.index))
   }
   const path = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
   const segments = queryIndex < 0 ? [] : beforeHash.slice(queryIndex + 1).split("&")
   const query = replaceWorkSearchQuerySegments(
     segments,
-    isExactWorkSearchHit(hit) ? new Set() : new Set(["traff", "traffslut", "hit_index"]),
+    isExactWorkSearchHit(hit) ? new Set() : new Set(["traff", "traffslut"]),
     replacements
   )
   return `${path}?${query.join("&")}${fragment}`
+}
+
+function rawHitFullPath(hit: WorkSearchHit, sourceFullPath = rawFullPath.value): string {
+  // A short q/hit address not yet rewritten moves to the production format.
+  const state = searchState.value
+  const source = state && new URLSearchParams(sourceFullPath.split("#", 1)[0]!.split("?")[1] ?? "").has("q")
+    ? workSearchFullPath(state, sourceFullPath)
+    : sourceFullPath
+  const pagePath = isExactWorkSearchHit(hit)
+    ? readerPageFullPath(source, hit.page_name)
+    : source
+  return withWorkSearchHitQuery(pagePath, hit)
+}
+
+// The generation a search was resolved against travels on the history entry,
+// not in the address, so the next entry's requests stay on it.
+function workSearchSnapshotEntryState(
+  state: CanonicalSearchState | null, snapshot: string | undefined
+): Record<string, unknown> {
+  const current = reader.value
+  if (!state || !snapshot || !current) return {}
+  return { readerSearchSnapshot: {
+    identity: workSearchSnapshotIdentity(current.workId, current.mediaType, state), snapshot
+  } }
 }
 
 async function navigateToHit(index: number): Promise<void> {
@@ -1566,7 +1615,8 @@ async function navigateToHit(index: number): Promise<void> {
     }
     gotoHitInputOpen.value = false
     gotoHitOrdinal.value = ""
-    await navigateRawFullPath(rawHitFullPath(hit), false, rawFullPath.value)
+    await navigateRawFullPath(rawHitFullPath(hit), false, rawFullPath.value,
+      workSearchSnapshotEntryState(searchState.value, hitResponse.value?.snapshot))
   } finally {
     if (hitNavigationController === controller) hitNavigationController = null
     if (generation === hitNavigationGeneration) gotoHitPending.value = false
@@ -1660,9 +1710,14 @@ const legacyWorkSearchKey = computed(() => {
     : null
 })
 
+// The search last shown in the panel. A production search cannot be read while
+// its reader page loads, and that pause must not reset the panel.
+let syncedLegacyWorkSearchKey: string | null = null
+
 function syncWorkSearchFromRoute(): void {
   const legacy = legacyWorkSearchState.value
   if (legacy) {
+    syncedLegacyWorkSearchKey = legacyWorkSearchKey.value
     workSearchQuery.value = legacy.query.trim()
     workSearchLemma.value = legacy.wordForms
     workSearchOlderSpellings.value = legacy.includeOlderSpellings
@@ -1671,6 +1726,8 @@ function syncWorkSearchFromRoute(): void {
     workSearchMessage.value = ""
     return
   }
+  if (route.query.q === undefined && route.query.s_query !== undefined && !readerPage.value) return
+  syncedLegacyWorkSearchKey = null
   const query = typeof route.query.q === "string" ? route.query.q : null
   workSearchQuery.value = query?.trim() ?? ""
   workSearchLemma.value = route.query.lemma === "1"
@@ -1690,11 +1747,14 @@ watch(
     () => route.query.ej_modern,
     () => route.query.prefix,
     () => route.query.suffix,
-    legacyWorkSearchKey
+    () => route.query.s_query
   ],
   syncWorkSearchFromRoute,
   { immediate: true }
 )
+watch(legacyWorkSearchKey, key => {
+  if (key !== null && key !== syncedLegacyWorkSearchKey) syncWorkSearchFromRoute()
+})
 
 watch(() => route.query.show_search_work, value => {
   workSearchOpen.value = value !== undefined
@@ -1708,6 +1768,24 @@ watch(legacyWorkSearchKey, key => {
   openedLegacyWorkSearchKey = key
   workSearchOpen.value = true
 }, { immediate: true })
+
+// Earlier Stage builds wrote a short q/hit/snapshot address. Once its hit has
+// loaded, it is replaced by the production address of the same search and hit,
+// with the generation it was resolved against pinned on the history entry.
+onMounted(() => {
+  watch(hitResponse, response => {
+    const state = searchState.value
+    const current = reader.value
+    if (!response || !state || !current || route.query.q === undefined) return
+    const hit = workSearchHitAt(response.items, state.hit)
+    if (!hit && response.total_hits !== 0) return
+    // The rewrite is the same search: it leaves the panel as it is.
+    openedLegacyWorkSearchKey = workSearchSnapshotIdentity(current.workId, current.mediaType, state)
+    const searchFullPath = workSearchFullPath(state)
+    void navigateRawFullPath(hit ? withWorkSearchHitQuery(searchFullPath, hit) : searchFullPath,
+      true, rawFullPath.value, workSearchSnapshotEntryState(state, response.snapshot))
+  }, { immediate: true })
+})
 
 function workSearchDisclosureFullPath(enabled: boolean): string {
   const fragmentIndex = rawFullPath.value.indexOf("#")
@@ -1767,36 +1845,57 @@ const workSearchQueryKeys = new Set<string>([
   "show_search_work"
 ])
 
-function appendWorkSearchQuery(segments: string[], state: CanonicalSearchState): void {
-  segments.push(new URLSearchParams({ q: state.query }).toString(), "hit=0")
-  if (state.snapshot) segments.push(new URLSearchParams({ snapshot: state.snapshot }).toString())
-  if (state.wordForms) segments.push("lemma=1")
-  if (!state.includeOlderSpellings) segments.push("ej_modern=1")
-  if (state.prefix) segments.push("prefix=1")
-  if (state.suffix) segments.push("suffix=1")
+// Angular's $location query encoding, which production's addresses use.
+function productionQueryComponent(value: string): string {
+  return encodeURIComponent(value)
+    .replace(/%40/g, "@").replace(/%3A/gi, ":").replace(/%24/g, "$")
+    .replace(/%2C/gi, ",").replace(/%3B/gi, ";")
 }
 
-function workSearchFullPath(state: CanonicalSearchState | null): string {
-  if (state === null) return readerSearchNeutralFullPath(rawFullPath.value)
-  const fragmentIndex = rawFullPath.value.indexOf("#")
-  const fragment = fragmentIndex < 0 ? "" : rawFullPath.value.slice(fragmentIndex)
+// Production's reading_controller searchWork() writes s_query, s_lbworkid,
+// s_prefix, s_suffix, s_mediatype and s_word_form_only, in that order; flags
+// are bare. Older spellings have no production reader option, so turning them
+// off uses the s_include_modernized=false of production's text search links.
+function appendWorkSearchQuery(
+  segments: string[], state: CanonicalSearchState, workId: string, mediaType: string
+): void {
+  segments.push(`s_query=${productionQueryComponent(state.query)}`,
+    `s_lbworkid=${productionQueryComponent(workId)}`)
+  if (state.prefix) segments.push("s_prefix")
+  if (state.suffix) segments.push("s_suffix")
+  segments.push(`s_mediatype=${productionQueryComponent(mediaType)}`)
+  if (!state.wordForms) segments.push("s_word_form_only")
+  if (!state.includeOlderSpellings) segments.push("s_include_modernized=false")
+}
+
+const workSearchStateKeys = new Set([...workSearchQueryKeys].filter(key => key !== "show_search_work"))
+
+/** The search's production address, without a hit (hit_index/traff/traffslut). */
+function workSearchFullPath(
+  state: CanonicalSearchState | null, sourceFullPath = rawFullPath.value
+): string {
+  if (state === null) return readerSearchNeutralFullPath(sourceFullPath)
+  const current = reader.value
+  if (!current) return sourceFullPath
+  const fragmentIndex = sourceFullPath.indexOf("#")
+  const fragment = fragmentIndex < 0 ? "" : sourceFullPath.slice(fragmentIndex)
   const beforeFragment = fragmentIndex < 0
-    ? rawFullPath.value
-    : rawFullPath.value.slice(0, fragmentIndex)
+    ? sourceFullPath
+    : sourceFullPath.slice(0, fragmentIndex)
   const queryIndex = beforeFragment.indexOf("?")
   const path = queryIndex < 0 ? beforeFragment : beforeFragment.slice(0, queryIndex)
   const rawQuery = queryIndex < 0 ? "" : beforeFragment.slice(queryIndex + 1)
+  // show_search_work keeps its place, as in production's $location.search().
   const retained = replaceWorkSearchQuerySegments(
     rawQuery.length === 0 ? [] : rawQuery.split("&"),
-    workSearchQueryKeys,
+    workSearchOpen.value ? workSearchStateKeys : workSearchQueryKeys,
     new Map()
   )
-
-  if (state !== null) {
-    if (workSearchOpen.value) retained.push("show_search_work")
-    appendWorkSearchQuery(retained, state)
+  if (workSearchOpen.value && !retained.some(segment => decodedWorkSearchQueryKey(segment) === "show_search_work")) {
+    retained.push("show_search_work")
   }
-  return `${path}${retained.length > 0 ? `?${retained.join("&")}` : ""}${fragment}`
+  appendWorkSearchQuery(retained, state, current.workId, current.mediaType)
+  return `${path}?${retained.join("&")}${fragment}`
 }
 
 const closeWorkSearchHref = computed(() => workSearchFullPath(null))
@@ -1889,17 +1988,19 @@ async function runWorkSearch(state: CanonicalSearchState): Promise<void> {
       workSearchMessage.value = "Sökningen kunde inte genomföras."
       return
     }
-    const searchFullPath = workSearchFullPath({ ...state, snapshot: result.snapshot })
+    const searchFullPath = workSearchFullPath(state)
+    const entryState = workSearchSnapshotEntryState(state, result.snapshot)
     if (result.status === "empty") {
       // Like the legacy reader, a search without hits stays on this page and
       // opens the hit panel so it can say "0 sökträffar".
-      await navigateRawFullPath(searchFullPath, false, rawFullPath.value)
+      await navigateRawFullPath(searchFullPath, false, rawFullPath.value, entryState)
       return
     }
     await navigateRawFullPath(
       rawHitFullPath(result.hit, searchFullPath),
       false,
-      rawFullPath.value
+      rawFullPath.value,
+      entryState
     )
   } catch (error) {
     if (generation === workSearchSubmissionGeneration && !isAbortError(error)) {
@@ -2083,18 +2184,7 @@ function pageHref(pageName: string): string {
 }
 
 function hitHref(hit: WorkSearchHit): string {
-  if (!isExactWorkSearchHit(hit)) return rawHitFullPath(hit)
-  // Legacy addresses track the hit in hit_index/traff/traffslut, not hit.
-  return facsimileReader.value || legacyWorkSearchState.value
-    ? rawHitFullPath(hit)
-    : readerHitHref({
-        author: authorParam.value,
-        title: titleParam.value,
-        page: hit.page_name,
-        mediaType: mediaTypeParam.value,
-        query: pageQuery.value,
-        hit: hit.index
-      })
+  return rawHitFullPath(hit)
 }
 
 function selectFacsimileSize(size: ReaderFacsimileSize): void {

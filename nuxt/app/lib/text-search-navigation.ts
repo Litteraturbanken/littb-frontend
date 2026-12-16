@@ -128,6 +128,9 @@ export function parseTextSearchReturnHref(query: TextSearchRouteQuery): string |
   // extra return URL. Reconstruct a local search link from known fields only.
   if (typeof query.s_query !== "string" || !query.s_query.trim() || query.s_query.length > 200
     || typeof query.s_lbworkid !== "string" || typeof query.hit_index !== "string") return null
+  // A search in the work (production's reader and this one) carries
+  // s_mediatype but never text search's s_from: it has no search page to return to.
+  if (query.s_mediatype !== undefined && query.s_from === undefined) return null
   const params = new URLSearchParams({ fras: query.s_query })
   const add = (key: string, value: unknown) => {
     if (typeof value === "string" && value) params.set(key, value)

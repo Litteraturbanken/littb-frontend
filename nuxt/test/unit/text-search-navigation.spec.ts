@@ -121,4 +121,11 @@ describe("production bookmark return navigation", () => {
       .toBe("/s%C3%B6k?fras=kyrka")
     expect(parseTextSearchReturnHref({ ...bookmark, s_query: ["one", "two"] })).toBeNull()
   })
+
+  test("a search in the work has no search page to return to", () => {
+    expect(parseTextSearchReturnHref({
+      s_query: "roman", s_lbworkid: "lb1728740", s_mediatype: "etext", s_word_form_only: null,
+      hit_index: "0", traff: "w2_3", traffslut: "w2_3"
+    })).toBeNull()
+  })
 })
