@@ -200,6 +200,43 @@ test("composes remote rows, exact local command order, correction, no-hit, slash
   await expect(page.getByText("Inga träffar.", { exact: true })).toHaveCount(0)
 })
 
+test("renders static commands together with the index hits for the same query", async ({ page, request }) => {
+  await request.put(`${fixture}/_quick_search_delays`, {
+    data: { ny: 700, sta: 700 }
+  })
+  await openShell(page)
+  await openQuickSearch(page)
+
+  // Before any request has settled, a static command must not appear alone.
+  await page.locator("#autocomplete").fill("ny")
+  await expect.poll(async () => (await queries(request)).length).toBe(1)
+  await page.waitForTimeout(250)
+  await expect(page.locator(".quick-search-options")).toHaveCount(0)
+  await expect(page.locator(".quick-search-options .quick-search-label")).toHaveText([
+    "Inga träffar.",
+    "Nytillkommet"
+  ])
+
+  // While a newer request is pending, the previous query's full result set
+  // stays as it was instead of mixing old hits with new static commands.
+  await search(page, "strindberg")
+  const strindbergRows = [
+    "Strindberg, August (1849–1912)",
+    "Strindberg – Röda rummet",
+    "Lagerlöf – Landskapet"
+  ]
+  await expect(page.locator(".quick-search-options .quick-search-label")).toHaveText(strindbergRows)
+  await page.locator("#autocomplete").fill("sta")
+  await expect.poll(async () => (await queries(request)).at(-1)).toBe("sta")
+  await page.waitForTimeout(250)
+  await expect(page.locator(".quick-search-options .quick-search-label")).toHaveText(strindbergRows)
+  await expect(page.locator(".quick-search-options .quick-search-label")).toHaveText([
+    "Inga träffar.",
+    "Start",
+    "Statistik"
+  ])
+})
+
 test("keeps every ordinary static command and alias in Angular order", async ({ page }) => {
   await openShell(page)
   await openQuickSearch(page)
