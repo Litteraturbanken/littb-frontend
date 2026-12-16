@@ -641,7 +641,7 @@ test("editor Reader restores focus mode through raw-preserving router history", 
   const toolbar = page.getByRole("toolbar", { name: "Läsfokus" })
   await page.getByRole("button", { name: "Dölj verktygsfält" }).click()
   await expect(toolbar).toBeHidden()
-  await page.getByRole("button", { name: "Visa verktygsfält" }).click()
+  await page.getByRole("button", { name: "Visa verktygsfält" }).press("Enter")
   await expect(toolbar).toBeVisible()
   await page.getByRole("button", { name: "Stäng Läsfokus" }).click()
   expect(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash)

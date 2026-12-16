@@ -125,7 +125,7 @@ function navigatePage(event: MouseEvent, href: string): void {
         :aria-expanded="false"
         aria-label="Visa verktygsfält"
         @click="toggleBar('hide')"
-      ><i class="fa fa-angle-up" aria-hidden="true" /></button>
+      ><i class="fa fa-angle-left focus-chevron-up" aria-hidden="true" /></button>
       <a
         v-if="previousHref"
         class="leftCover"
@@ -141,77 +141,79 @@ function navigatePage(event: MouseEvent, href: string): void {
         @click="navigatePage($event, nextHref)"
       />
 
-      <div v-show="barVisible" id="reader-focus-toolbar" class="bottomBar" role="toolbar" aria-label="Läsfokus">
-        <button
-          ref="hideBarToggle"
-          type="button"
-          class="focus-toolbar-toggle"
-          aria-controls="reader-focus-toolbar"
-          :aria-expanded="true"
-          aria-label="Dölj verktygsfält"
-          @click="toggleBar('show')"
-        ><i class="fa fa-angle-down" aria-hidden="true" /></button>
-        <span class="focus-control-menu focus-settings-menu">
+      <Transition name="reader-focus-bar">
+        <div v-show="barVisible" id="reader-focus-toolbar" class="bottomBar" role="toolbar" aria-label="Läsfokus">
           <button
+            ref="hideBarToggle"
             type="button"
-            class="focus-control-button"
-            aria-label="Textinställningar"
-            :aria-expanded="settingsOpen"
-            @click="settingsOpen = !settingsOpen"
-          ><span class="letters sans bold" aria-hidden="true">A a</span></button>
-          <span v-if="settingsOpen" class="text_menu text focus-menu">
-            <template v-if="mediaType === 'etext'">
-              <span class="focus-size-buttons">
-                <button type="button" class="small_text btn btn-small" aria-label="Mindre text" @click="emit('adjustText', -0.1)">Mindre<br>text</button>
-                <button type="button" class="btn btn-small" aria-label="Större text" @click="emit('adjustText', 0.1)">Större<br>text</button>
-              </span>
-              <button
-                type="button"
-                class="night_switch"
-                aria-label="Nattläge"
-                :aria-pressed="nightMode"
-                @click="emit('toggleNight')"
-              ><span class="icon" :class="nightMode ? 'off' : 'on'" aria-hidden="true" /><span class="label">{{ nightMode ? "Ljust läge" : "Nattläge" }}</span></button>
-            </template>
-            <template v-else>
-              <button
-                type="button"
-                aria-label="Mindre bild"
-                :disabled="!smallerSizeEnabled"
-                @click="emit('selectSize', -1)"
-              ><i class="fa fa-search-minus" aria-hidden="true" /></button>
-              <button
-                type="button"
-                aria-label="Större bild"
-                :disabled="!largerSizeEnabled"
-                @click="emit('selectSize', 1)"
-              ><i class="fa fa-search-plus" aria-hidden="true" /></button>
-            </template>
+            class="focus-toolbar-toggle"
+            aria-controls="reader-focus-toolbar"
+            :aria-expanded="true"
+            aria-label="Dölj verktygsfält"
+            @click="toggleBar('show')"
+          ><i class="fa fa-angle-left focus-chevron-down" aria-hidden="true" /></button>
+          <span class="focus-control-menu focus-settings-menu">
+            <button
+              type="button"
+              class="focus-control-button"
+              aria-label="Textinställningar"
+              :aria-expanded="settingsOpen"
+              @click="settingsOpen = !settingsOpen"
+            ><span class="letters sans bold" aria-hidden="true">A a</span></button>
+            <span v-if="settingsOpen" class="text_menu text focus-menu">
+              <template v-if="mediaType === 'etext'">
+                <span class="focus-size-buttons">
+                  <button type="button" class="small_text btn btn-small" aria-label="Mindre text" @click="emit('adjustText', -0.1)">Mindre<br>text</button>
+                  <button type="button" class="btn btn-small" aria-label="Större text" @click="emit('adjustText', 0.1)">Större<br>text</button>
+                </span>
+                <button
+                  type="button"
+                  class="night_switch"
+                  aria-label="Nattläge"
+                  :aria-pressed="nightMode"
+                  @click="emit('toggleNight')"
+                ><span class="icon" :class="nightMode ? 'off' : 'on'" aria-hidden="true" /><span class="label">{{ nightMode ? "Ljust läge" : "Nattläge" }}</span></button>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  aria-label="Mindre bild"
+                  :disabled="!smallerSizeEnabled"
+                  @click="emit('selectSize', -1)"
+                ><i class="fa fa-search-minus" aria-hidden="true" /></button>
+                <button
+                  type="button"
+                  aria-label="Större bild"
+                  :disabled="!largerSizeEnabled"
+                  @click="emit('selectSize', 1)"
+                ><i class="fa fa-search-plus" aria-hidden="true" /></button>
+              </template>
+            </span>
           </span>
-        </span>
 
-        <a v-if="previousHref" class="nav left" :href="previousHref" aria-label="Föregående sida" @click="navigatePage($event, previousHref)"><i class="fa fa-angle-left" aria-hidden="true" /></a>
-        <span v-else class="nav left disabled" aria-hidden="true"><i class="fa fa-angle-left" /></span>{{ " " }}
+          <a v-if="previousHref" class="nav left" :href="previousHref" aria-label="Föregående sida" @click="navigatePage($event, previousHref)"><i class="fa fa-angle-left" aria-hidden="true" /></a>
+          <span v-else class="nav left disabled" aria-hidden="true"><i class="fa fa-angle-left" /></span>{{ " " }}
 
-        <a v-if="nextHref" class="nav right" :href="nextHref" aria-label="Nästa sida" @click="navigatePage($event, nextHref)"><i class="fa fa-angle-right" aria-hidden="true" /></a>
-        <span v-else class="nav right disabled" aria-hidden="true"><i class="fa fa-angle-right" /></span>{{ " " }}
+          <a v-if="nextHref" class="nav right" :href="nextHref" aria-label="Nästa sida" @click="navigatePage($event, nextHref)"><i class="fa fa-angle-right" aria-hidden="true" /></a>
+          <span v-else class="nav right disabled" aria-hidden="true"><i class="fa fa-angle-right" /></span>{{ " " }}
 
-        <span class="focus-control-menu focus-parts-menu">
-          <button
-            type="button"
-            class="focus-control-button"
-            aria-label="Innehåll i Läsfokus"
-            :aria-expanded="partsOpen"
-            @click="partsOpen = !partsOpen"
-          ><i class="fa fa-list-ul" aria-hidden="true" /></button>
-          <span v-if="partsOpen" class="focus-parts focus-menu">
-            <NuxtLink v-if="startHref" :to="startHref">Start</NuxtLink>
-            <NuxtLink v-for="part in parts" :key="`${part.href}:${part.label}`" :to="part.href">{{ part.label }}</NuxtLink>
+          <span class="focus-control-menu focus-parts-menu">
+            <button
+              type="button"
+              class="focus-control-button"
+              aria-label="Innehåll i Läsfokus"
+              :aria-expanded="partsOpen"
+              @click="partsOpen = !partsOpen"
+            ><i class="fa fa-list-ul" aria-hidden="true" /></button>
+            <span v-if="partsOpen" class="focus-parts focus-menu">
+              <NuxtLink v-if="startHref" :to="startHref">Start</NuxtLink>
+              <NuxtLink v-for="part in parts" :key="`${part.href}:${part.label}`" :to="part.href">{{ part.label }}</NuxtLink>
+            </span>
           </span>
-        </span>
 
-        <button type="button" class="focus-close" aria-label="Stäng Läsfokus" @click="emit('close')"><i class="close_btn fa fa-times" aria-hidden="true" /></button>
-      </div>
+          <button type="button" class="focus-close" aria-label="Stäng Läsfokus" @click="emit('close')"><i class="close_btn fa fa-times" aria-hidden="true" /></button>
+        </div>
+      </Transition>
     </div>
   </Teleport>
 </template>

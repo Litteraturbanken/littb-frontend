@@ -2701,6 +2701,60 @@ test("Läsfokus keeps its visibility control within the open toolbar", async ({ 
   )
 })
 
+for (const variant of [
+  { media: "etext", path: readerPath },
+  { media: "faksimil", path: "/författare/AarnsethF/titlar/Rallarliv/sida/58/faksimil" }
+]) {
+  test(`Läsfokus ${variant.media} page clicks slide the toolbar fully out and back`, async ({ page }) => {
+    await page.goto(`${variant.path}?fokus`, { waitUntil: "networkidle" })
+    const toolbar = page.getByRole("toolbar", { name: "Läsfokus" })
+    const show = page.getByRole("button", { name: "Visa verktygsfält" })
+    const content = page.locator(".reader_main")
+    await expect(toolbar).toBeVisible()
+    const clickContent = async () => {
+      const box = await content.boundingBox()
+      const viewport = page.viewportSize()!
+      expect(box).not.toBeNull()
+      await page.mouse.click(viewport.width / 2, Math.max(box!.y, 0) + 40)
+    }
+
+    await clickContent()
+    await expect(toolbar).toHaveClass(/\breader-focus-bar-leave-active\b/u)
+    await expect(toolbar).toBeHidden()
+    await expect(show).toHaveCount(1)
+    await expect(show).not.toBeFocused()
+    await expect.poll(async () => {
+      const box = await show.boundingBox()
+      return box ? box.y - page.viewportSize()!.height : null
+    }).toBeGreaterThanOrEqual(0)
+
+    await clickContent()
+    await expect(toolbar).toHaveClass(/\breader-focus-bar-enter-active\b/u)
+    await expect(toolbar).toBeVisible()
+    await expect(toolbar).not.toHaveClass(/\breader-focus-bar-enter-active\b/u)
+    const toolbarBox = await toolbar.boundingBox()
+    expect(toolbarBox!.y + toolbarBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+    await expect(show).toHaveCount(0)
+  })
+}
+
+test("Läsfokus toolbar hides without motion when reduced motion is requested", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.goto(`${readerPath}?fokus`, { waitUntil: "networkidle" })
+  const toolbar = page.getByRole("toolbar", { name: "Läsfokus" })
+  await expect(toolbar).toBeVisible()
+  const leaving = await toolbar.evaluate(async (element) => {
+    element.querySelector<HTMLButtonElement>(".focus-toolbar-toggle")!.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    return {
+      active: element.classList.contains("reader-focus-bar-leave-active"),
+      duration: getComputedStyle(element).transitionDuration
+    }
+  })
+  expect(leaving).toEqual({ active: true, duration: "0s" })
+  await expect(toolbar).toBeHidden()
+})
+
 test("Läsfokus page anchors preserve native modified clicks and normal history", async ({
   page
 }) => {
