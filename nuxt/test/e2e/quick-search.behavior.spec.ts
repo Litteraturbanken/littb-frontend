@@ -358,7 +358,81 @@ test("footer closes and navigates to the library", async ({ page }) => {
 })
 
 
-test("menu and background blur animate together on opening and closing", async ({ page }, testInfo) => {
+// The dialog is a lazily loaded chunk. Its first use after a slow network or a
+// deploy that removed the old chunk must never leave a blurred page without a
+// dialog: Escape, `s` and the trigger have to keep working.
+const quickSearchChunk = (url: URL) => url.pathname.endsWith("/components/global/QuickSearch.vue")
+
+async function expectNoQuickSearch(page: Page) {
+  await expect(page.locator("body")).not.toHaveClass(/\bmodal-open\b/)
+  await expect(page.locator(".site-shell > #mainview")).toHaveCSS("filter", "none")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+}
+
+test("a failed dialog chunk leaves no blurred page and the shortcut recovers", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await openShell(page)
+  let failures = 0
+  await page.route(quickSearchChunk, route => {
+    failures += 1
+    return route.abort()
+  })
+  await page.keyboard.press("s")
+  await expect.poll(() => failures).toBe(1)
+  await expectNoQuickSearch(page)
+  await page.keyboard.press("Escape")
+  await expectNoQuickSearch(page)
+
+  // A failed dynamic import stays failed in this document, so asking again
+  // reloads the page at the same URL, after which the shortcut works.
+  await page.unroute(quickSearchChunk)
+  const reloaded = page.waitForEvent("load")
+  await page.keyboard.press("s")
+  await reloaded
+  await expect(page).toHaveURL("/om/ide")
+  await page.waitForLoadState("networkidle")
+  await expectNoQuickSearch(page)
+  await page.keyboard.press("s")
+  await expect(page.getByRole("dialog", { name: "Snabbsökning", exact: true })).toBeVisible()
+  await expect(page.locator("#autocomplete")).toBeFocused()
+  await expect(page.locator("body")).toHaveClass(/\bmodal-open\b/)
+  await page.keyboard.press("Escape")
+  await expectNoQuickSearch(page)
+})
+
+test("Escape cancels an open that is still waiting for the dialog chunk", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await openShell(page)
+  let releaseChunk = () => {}
+  const chunkReleased = new Promise<void>(resolve => {
+    releaseChunk = resolve
+  })
+  let requested = false
+  await page.route(quickSearchChunk, async route => {
+    requested = true
+    await chunkReleased
+    await route.continue()
+  })
+  await page.keyboard.press("s")
+  await expect.poll(() => requested).toBe(true)
+  // Nothing is shown, not even the blur, until the dialog itself exists.
+  await expectNoQuickSearch(page)
+  await page.keyboard.press("Escape")
+  const chunkLoaded = page.waitForResponse(response => quickSearchChunk(new URL(response.url())))
+  releaseChunk()
+  await chunkLoaded
+  // The cancelled open stays cancelled once the chunk arrives.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+  await expectNoQuickSearch(page)
+
+  await page.keyboard.press("s")
+  await expect(page.getByRole("dialog", { name: "Snabbsökning", exact: true })).toBeVisible()
+  await expect(page.locator("#autocomplete")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expectNoQuickSearch(page)
+})
+
+test("menu and background blur animate together on opening and closing",async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await openShell(page)
   await openQuickSearch(page)

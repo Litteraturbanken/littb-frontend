@@ -302,8 +302,13 @@ function finishClose(): void {
 
 watch(() => props.modelValue, value => {
   if (value === undefined) return
-  if (value) open()
-  else close()
+  if (!value) {
+    close()
+    return
+  }
+  open()
+  // Reopening during the leave transition reuses this instance.
+  if (props.showContextInfoInitially) showContextInfo()
 })
 
 function onGlobalKeydown(event: KeyboardEvent) {
@@ -441,6 +446,8 @@ onMounted(() => {
 })
 onMounted(() => {
   if (!isOpen.value) return
+  // An initially open dialog owns the background blur from its first render.
+  if (!props.inline) document.body.classList.add("modal-open")
   void nextTick(() => {
     inputElement()?.focus()
     if (props.showContextInfoInitially) showContextInfo()
