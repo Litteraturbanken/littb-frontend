@@ -5,11 +5,11 @@ import {
   fetchReaderPageHtml,
   isReaderMediaType,
   loadReaderMetadata,
-  maximumReaderEtextBytes,
   rebaseRelativeStylesheetReferences,
   readerCommonMetadata,
   readerFacsimileMetadata
 } from "../../server/utils/reader-source"
+import { maximumReaderEtextBytes } from "../../shared/utils/reader-etext-html"
 import { resolveReaderPartNavigation } from "../../shared/utils/reader-part-navigation"
 
 import type { H3Event } from "h3"

@@ -9,6 +9,7 @@ import {
   readerOpenGraphTitle
 } from "~/lib/reader-open-graph"
 import type {
+  ReaderEtextPage,
   ReaderFacsimilePage,
   ReaderFacsimileSize,
   ReaderPage
@@ -34,9 +35,11 @@ import {
 } from "~/lib/search-hit-highlight"
 import { toBoundedDeveloperValue } from "~/lib/quick-search-developer"
 import {
+  fetchEtextPageHtml,
   fetchFacsimileOcr,
+  projectEtextReaderPage,
   projectFacsimileReaderPage
-} from "~/lib/reader-facsimile-page"
+} from "~/lib/reader-direct-page"
 import {
   adjacentReaderPageName,
   horizontalScrollEdge,
@@ -533,16 +536,13 @@ watch(readerRequestIdentity, identity => {
     readerFetchIdentity.value = identity
     return
   }
-  const retained = retainedReader.value
-  const isKnownFacsimilePage = mediaTypeParam.value === "faksimil"
-    && retained?.mediaType === "faksimil"
-    && retainedReaderOwner.value === sourceInfoRequestIdentity.value
-    && retained.pageMap.some(page => page.page_name === pageParam.value)
   if (readerFetchDebounce) {
     clearTimeout(readerFetchDebounce)
     readerFetchDebounce = null
   }
-  if (isKnownFacsimilePage) return
+  // Pages of the loaded work are projected from its retained metadata and
+  // load only their own content (scan, OCR or etext fragment) directly.
+  if (isKnownRetainedPage(pageParam.value)) return
   readerFetchDebounce = setTimeout(() => {
     readerFetchDebounce = null
     if (identity === readerRequestIdentity.value) readerFetchIdentity.value = identity
@@ -551,6 +551,12 @@ watch(readerRequestIdentity, identity => {
 onBeforeUnmount(() => {
   if (readerFetchDebounce) clearTimeout(readerFetchDebounce)
 })
+function isKnownRetainedPage(pageName: string): boolean {
+  const retained = retainedReader.value
+  return retained?.mediaType === mediaTypeParam.value
+    && retainedReaderOwner.value === sourceInfoRequestIdentity.value
+    && retained.pageMap.some(page => page.page_name === pageName)
+}
 function facsimileOcrIdentity(reader: ReaderFacsimilePage, pageIndex: number): string {
   return `${reader.workId}:${pageIndex}`
 }
@@ -625,9 +631,69 @@ watch(
   { immediate: true }
 )
 onBeforeUnmount(() => facsimileOcrController?.abort())
+function etextHtmlIdentity(reader: ReaderEtextPage, pageIndex: number): string {
+  return `${reader.workId}:${pageIndex}`
+}
+const etextHtmlCache = shallowRef(new Map<string, ReaderEtextPage["html"]>())
+watch(data, current => {
+  if (current?.status !== "success" || current.reader.mediaType !== "etext") return
+  const currentEtext = current.reader
+  etextHtmlCache.value = new Map(etextHtmlCache.value).set(
+    etextHtmlIdentity(currentEtext, currentEtext.pageIndex),
+    currentEtext.html
+  )
+}, { immediate: true })
+const etextSeed = computed(() => (
+  retainedReader.value?.mediaType === "etext"
+  && retainedReaderOwner.value === sourceInfoRequestIdentity.value
+    ? retainedReader.value
+    : null
+))
+const etextTarget = computed(() => etextSeed.value?.pageMap.find(
+  page => page.page_name === pageParam.value
+) ?? null)
+const projectedEtextReader = computed(() => {
+  const seed = etextSeed.value
+  const target = etextTarget.value
+  if (!seed || !target) return null
+  const html = etextHtmlCache.value.get(etextHtmlIdentity(seed, target.page_index))
+  return html === undefined ? null : projectEtextReaderPage(seed, target.page_name, html)
+})
+let etextHtmlController: AbortController | null = null
+watch(
+  () => {
+    const seed = etextSeed.value
+    const target = etextTarget.value
+    return seed && target ? etextHtmlIdentity(seed, target.page_index) : null
+  },
+  async (identity, _previousIdentity, onCleanup) => {
+    etextHtmlController?.abort()
+    etextHtmlController = null
+    const seed = etextSeed.value
+    const target = etextTarget.value
+    if (!import.meta.client || !identity || !seed || !target
+      || etextHtmlCache.value.has(identity)) return
+    const controller = new AbortController()
+    etextHtmlController = controller
+    onCleanup(() => controller.abort())
+    try {
+      const html = await fetchEtextPageHtml(seed.workId, target.page_index, controller.signal)
+      if (controller.signal.aborted) return
+      etextHtmlCache.value = new Map(etextHtmlCache.value).set(identity, html)
+    } catch {
+      if (controller.signal.aborted) return
+      // Let the Reader API validate and report pages the content host cannot serve.
+      readerFetchIdentity.value = readerRequestIdentity.value
+    } finally {
+      if (etextHtmlController === controller) etextHtmlController = null
+    }
+  },
+  { immediate: true }
+)
+onBeforeUnmount(() => etextHtmlController?.abort())
 const readerPage = computed(() => {
   const retained = retainedReader.value
-  return projectedFacsimileReader.value ?? currentReader.value ?? (
+  return projectedFacsimileReader.value ?? projectedEtextReader.value ?? currentReader.value ?? (
     !missingReader.value
       && retainedReaderOwner.value === sourceInfoRequestIdentity.value
       && retained?.pageNames.includes(pageParam.value)
@@ -653,7 +719,7 @@ const quickSearchReaderContext = computed(() => {
 })
 useQuickSearchContextPublisher(quickSearchReaderContext)
 const readerLoadStatus = computed(() => {
-  if (projectedFacsimileReader.value) return "success" as const
+  if (projectedFacsimileReader.value || projectedEtextReader.value) return "success" as const
   const current = data.value
   return current?.identity === readerRequestIdentity.value ? current.status : null
 })

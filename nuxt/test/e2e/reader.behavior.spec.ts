@@ -2988,12 +2988,16 @@ test("page navigation preserves each page's horizontal and vertical history posi
 }) => {
   test.skip(isMobile, "the responsive reader has no horizontal page overflow")
   await page.setViewportSize({ width: 1024, height: 900 })
-  await page.route("**/nuxt-api/reader/**/-1/etext", async route => {
+  await page.route("**/txt/lb-reader-doktor-glas/res_00003.html*", async route => {
     await new Promise(resolve => setTimeout(resolve, 800))
-    const response = await route.fetch()
-    const reader = await response.json() as { html: string }
-    reader.html += '<div data-history-overflow style="width:3000px;height:1200px"></div>'
-    await route.fulfill({ response, json: reader })
+    try {
+      const response = await route.fetch()
+      const html = await response.text() +
+        '<div data-history-overflow style="width:3000px;height:1200px"></div>'
+      await route.fulfill({ response, body: html })
+    } catch {
+      // The test may finish while a superseded fragment is still delayed.
+    }
   })
   await page.goto(readerPath, { waitUntil: "networkidle" })
   await page.evaluate(() => {
@@ -4848,7 +4852,7 @@ test("previous-hit and ordinary-page links use distinct target pages and preserv
   expect(problems).toEqual([])
 })
 
-test("a delayed primary Reader request keeps the reader shell mounted until the new page arrives", async ({
+test("a delayed page fragment keeps the reader shell mounted until the new page arrives", async ({
   page
 }) => {
   const problems = captureBrowserProblems(page)
@@ -4858,7 +4862,7 @@ test("a delayed primary Reader request keeps the reader shell mounted until the 
   const release = new Promise<void>(resolve => { releaseRequest = resolve })
   let markRequestStarted!: () => void
   const requestStarted = new Promise<void>(resolve => { markRequestStarted = resolve })
-  await page.route("**/nuxt-api/reader/**/-1/etext", async route => {
+  await page.route("**/txt/lb-reader-doktor-glas/res_00003.html*", async route => {
     markRequestStarted()
     await release
     await route.continue()
@@ -4910,7 +4914,7 @@ test("a delayed primary Reader request keeps the reader shell mounted until the 
   expect(problems).toEqual([])
 })
 
-test("an obsolete successful Reader request cannot replace the newest page", async ({ page }) => {
+test("an obsolete page fragment request cannot replace the newest page", async ({ page }) => {
   const problems = captureBrowserProblems(page)
   const start = "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-3/etext"
   const delayed = "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-2/etext"
@@ -4923,10 +4927,10 @@ test("an obsolete successful Reader request cannot replace the newest page", asy
   const delayedRequestStarted = new Promise<void>(resolve => {
     markDelayedRequestStarted = resolve
   })
-  await page.route("**/nuxt-api/reader/**/-2/etext", async route => {
+  await page.route("**/txt/lb-reader-doktor-glas/res_00002.html*", async route => {
     markDelayedRequestStarted()
     await release
-    await route.continue()
+    await route.continue().catch(() => undefined)
   })
 
   await navigateClient(page, delayed)
@@ -4936,11 +4940,9 @@ test("an obsolete successful Reader request cannot replace the newest page", asy
   await expect(page.locator(".reader-page-position")).toHaveText("-1 av 3")
   await expect(page.locator(".reader_main .etext.txt")).toContainText("NÄSTA SIDA")
 
-  const delayedResponse = page.waitForResponse(response =>
-    new URL(response.url()).pathname.endsWith("/nuxt-api/reader/S%C3%B6derbergH/DoktorGlas/-2/etext")
-  )
+  // The superseded page fragment is aborted; releasing it must not swap pages.
   releaseDelayedRequest()
-  await delayedResponse
+  await page.waitForTimeout(100)
   await expect(page.locator(".reader-page-position")).toHaveText("-1 av 3")
   await expect(page.locator(".reader_main .etext.txt")).toContainText("NÄSTA SIDA")
   expect(problems).toEqual([])
@@ -4996,11 +4998,21 @@ test("a failed primary Reader client request shows a bounded state without stale
     status: 503,
     url: failedReaderUrl
   }
+  const failedFragmentUrl = "/txt/lb-reader-doktor-glas/res_00003.html?username=app"
   const problems = captureBrowserProblems(page, {
-    httpErrors: [expectedReaderFailure, expectedReaderFailure]
+    httpErrors: [
+      { method: "GET", status: 503, url: failedFragmentUrl },
+      expectedReaderFailure,
+      expectedReaderFailure
+    ]
   })
   await page.goto(`${readerPath}?q=doktor%20glas&hit=1`, { waitUntil: "networkidle" })
   const historyBefore = await rawStoredPageViews(page)
+  // A known page loads its fragment directly; when that fails the Reader API
+  // validates the page, and its failure is the primary Reader failure.
+  await page.route("**/txt/lb-reader-doktor-glas/res_00003.html*", async route => {
+    await route.fulfill({ status: 503, contentType: "text/plain", body: "unavailable" })
+  })
   await page.route("**/nuxt-api/reader/**/-1/etext", async route => {
     await route.fulfill({
       status: 503,
@@ -5560,7 +5572,54 @@ test("page-position slider previews pointer input and commits exactly once on re
   expect(await historyMutationCounts(page)).toEqual({ pushState: 1, replaceState: 1 })
 })
 
-test("rapid page intents push every draft route and debounce only the final content request", async ({
+test("etext page turns fetch only the page fragment, never the work metadata again", async ({
+  page,
+  request
+}) => {
+  const problems = captureBrowserProblems(page)
+  const start = "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlasParts/sida/-4/etext"
+  await page.goto(start, { waitUntil: "networkidle" })
+  const readerApiRequests: string[] = []
+  const pageHtmlRequests: string[] = []
+  page.on("request", browserRequest => {
+    const url = new URL(browserRequest.url())
+    if (url.pathname.startsWith("/nuxt-api/")) readerApiRequests.push(url.pathname)
+    if (/^\/txt\/[^/]+\/res_\d{5}\.html$/u.test(url.pathname)) {
+      pageHtmlRequests.push(url.pathname)
+    }
+  })
+  await Promise.all([
+    request.delete(`${fixture}/_reader_manifest_requests`),
+    request.delete(`${fixture}/_reader_metadata_requests`)
+  ])
+  const main = page.locator(".reader_main")
+
+  await page.locator(".reader-navigation").getByRole("link", { name: "Nästa sida" }).click()
+  await expect(page).toHaveURL(/\/sida\/-3\/etext$/u)
+  await expect(main).toHaveAttribute("aria-label", "Doktor Glas delar, sida -3")
+  await expect(page.locator(".reader-page-position")).toHaveText("-3 av 9")
+
+  await page.keyboard.press("ArrowRight")
+  await expect(page).toHaveURL(/\/sida\/-2\/etext$/u)
+  await expect(main).toHaveAttribute("aria-label", "Doktor Glas delar, sida -2")
+  await expect(page.locator(".reader-page-position")).toHaveText("-2 av 9")
+
+  // Returning to an already shown page reuses its fragment.
+  await page.keyboard.press("ArrowLeft")
+  await expect(main).toHaveAttribute("aria-label", "Doktor Glas delar, sida -3")
+  await page.waitForLoadState("networkidle")
+
+  expect(readerApiRequests).toEqual([])
+  expect(await readerManifestRequests(request)).toEqual([])
+  expect(await readerMetadataRequests(request)).toEqual([])
+  expect(pageHtmlRequests).toEqual([
+    "/txt/lb-reader-doktor-glas-parts/res_00002.html",
+    "/txt/lb-reader-doktor-glas-parts/res_00003.html"
+  ])
+  expect(problems).toEqual([])
+})
+
+test("rapid page intents push every draft route and load only page fragments", async ({
   page,
   request
 }) => {
@@ -5578,21 +5637,7 @@ test("rapid page intents push every draft route and debounce only the final cont
     request.delete(`${fixture}/_reader_manifest_requests`),
     request.delete(`${fixture}/_reader_html_requests`)
   ])
-  await page.evaluate(() => {
-    const root = document.querySelector("#__nuxt") as (HTMLElement & {
-      __vue_app__?: { config: { globalProperties: { $router: {
-        afterEach: (callback: (to: { fullPath: string }) => void) => void
-      } } } }
-    }) | null
-    const state = window as typeof window & {
-      __rapidReaderRoutes?: Array<{ fullPath: string, at: number }>
-    }
-    state.__rapidReaderRoutes = []
-    root?.__vue_app__?.config.globalProperties.$router.afterEach(to => {
-      state.__rapidReaderRoutes!.push({ fullPath: to.fullPath, at: performance.now() })
-    })
-    performance.clearResourceTimings()
-  })
+  await page.evaluate(() => performance.clearResourceTimings())
 
   await page.keyboard.press("n")
   await page.keyboard.press("n")
@@ -5602,23 +5647,13 @@ test("rapid page intents push every draft route and debounce only the final cont
   await expect(page.locator(".reader-context[data-rapid-sidebar-sentinel=stable]")).toHaveCount(1)
   await expect(page.locator(".reader-primary-loading, [data-reader-loading]")).toHaveCount(0)
 
-  await expect.poll(async () => readerManifestRequests(request), { timeout: 2_000 })
-    .toHaveLength(1)
-  await expect.poll(async () => readerHtmlRequests(request), { timeout: 2_000 })
-    .toHaveLength(1)
-  const debounceDelay = await page.evaluate(() => {
-    const state = window as typeof window & {
-      __rapidReaderRoutes?: Array<{ fullPath: string, at: number }>
-    }
-    const routeAt = state.__rapidReaderRoutes?.at(-1)?.at
-    const requestAt = performance.getEntriesByType("resource")
-      .filter(entry => entry.name.includes("/nuxt-api/reader/"))
-      .at(-1)?.startTime
-    return routeAt === undefined || requestAt === undefined ? null : requestAt - routeAt
-  })
-  expect(debounceDelay).not.toBeNull()
-  expect(debounceDelay!).toBeGreaterThanOrEqual(195)
-  expect((await readerHtmlRequests(request))[0]).toContain("res_00004.html")
+  // Known pages never revisit the Reader API; only page fragments load, and
+  // the final one wins even when superseded fragment requests were sent.
+  await expect.poll(async () => (await readerHtmlRequests(request)).at(-1), { timeout: 2_000 })
+    .toContain("res_00004.html")
+  expect(await readerManifestRequests(request)).toEqual([])
+  expect(await page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(entry => entry.name.includes("/nuxt-api/reader/")).length)).toBe(0)
   await expect(page.locator(".reader_main")).toHaveAttribute(
     "aria-label",
     "Doktor Glas delar, sida -1"
