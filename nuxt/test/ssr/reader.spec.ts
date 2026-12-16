@@ -772,6 +772,25 @@ test("canonical API returns the exact searchable faksimil arm with selectable OC
   expect(await authorResolveRequests(request)).toEqual([])
 })
 
+test("a production in-work search link server-renders the open work search", async ({
+  request
+}) => {
+  const response = await request.get(
+    "/f%C3%B6rfattare/S%C3%B6derbergH/titlar/DoktorGlas/sida/-2/etext" +
+    "?traff=w2_1&traffslut=w2_2&s_query=doktor%20glas&s_from=0&s_to=29" +
+    "&s_word_form_only=true&s_lbworkid=lb-reader-doktor-glas&hit_index=1"
+  )
+
+  expect(response.status()).toBe(200)
+  const html = await response.text()
+  expect(html).toMatch(/class="reader-work-search-trigger[^"]*"[^>]*aria-expanded="true"/)
+  expect(html).toMatch(/<input value="doktor glas"[^>]*aria-label="Sök i verket"/)
+  expect(html).toContain("Nästa sökträff")
+  expect(html).toContain("traff=w2_2&amp;traffslut=w2_2&amp;s_query=doktor%20glas")
+  expect(html).toContain("hit_index=2")
+  expect(html).not.toMatch(/hit_index=1&amp;hit=2/)
+})
+
 test("Rallarliv keeps its canonical hit marquee and assets on one v2 manifest", async ({
   request
 }) => {

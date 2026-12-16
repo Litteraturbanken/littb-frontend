@@ -1564,7 +1564,31 @@ const workSearchOptions = computed<ReadonlyArray<{
   }
 ])
 
+// Production (Angular) bookmarks and external links carry an in-work search as
+// s_query/s_* plus hit_index. They are kept as-is in the address, but the
+// search panel must show their phrase and options like a reader search does.
+const legacyWorkSearchState = computed(() =>
+  route.query.q === undefined && route.query.hit === undefined ? searchState.value : null
+)
+const legacyWorkSearchKey = computed(() => {
+  const state = legacyWorkSearchState.value
+  const current = readerPage.value
+  return state && current
+    ? workSearchSnapshotIdentity(current.workId, current.mediaType, state)
+    : null
+})
+
 function syncWorkSearchFromRoute(): void {
+  const legacy = legacyWorkSearchState.value
+  if (legacy) {
+    workSearchQuery.value = legacy.query.trim()
+    workSearchLemma.value = legacy.wordForms
+    workSearchOlderSpellings.value = legacy.includeOlderSpellings
+    workSearchPrefix.value = legacy.prefix
+    workSearchSuffix.value = legacy.suffix
+    workSearchMessage.value = ""
+    return
+  }
   const query = typeof route.query.q === "string" ? route.query.q : null
   workSearchQuery.value = query?.trim() ?? ""
   workSearchLemma.value = route.query.lemma === "1"
@@ -1583,7 +1607,8 @@ watch(
     () => route.query.lemma,
     () => route.query.ej_modern,
     () => route.query.prefix,
-    () => route.query.suffix
+    () => route.query.suffix,
+    legacyWorkSearchKey
   ],
   syncWorkSearchFromRoute,
   { immediate: true }
@@ -1591,6 +1616,15 @@ watch(
 
 watch(() => route.query.show_search_work, value => {
   workSearchOpen.value = value !== undefined
+}, { immediate: true })
+
+// Arriving at (or switching to) a legacy search opens the panel once; turning
+// pages between its hits keeps whatever the reader chose afterwards.
+let openedLegacyWorkSearchKey: string | null = null
+watch(legacyWorkSearchKey, key => {
+  if (key === null || key === openedLegacyWorkSearchKey) return
+  openedLegacyWorkSearchKey = key
+  workSearchOpen.value = true
 }, { immediate: true })
 
 function workSearchDisclosureFullPath(enabled: boolean): string {
@@ -1621,6 +1655,9 @@ async function toggleWorkSearch(): Promise<void> {
     true,
     rawFullPath.value
   )
+  // A legacy search opens the panel without show_search_work in the address,
+  // so the route change alone may not toggle it.
+  workSearchOpen.value = enabled
   if (enabled) {
     syncWorkSearchFromRoute()
     await nextTick()
@@ -1958,7 +1995,8 @@ function pageHref(pageName: string): string {
 
 function hitHref(hit: WorkSearchHit): string {
   if (!isExactWorkSearchHit(hit)) return rawHitFullPath(hit)
-  return facsimileReader.value
+  // Legacy addresses track the hit in hit_index/traff/traffslut, not hit.
+  return facsimileReader.value || legacyWorkSearchState.value
     ? rawHitFullPath(hit)
     : readerHitHref({
         author: authorParam.value,
