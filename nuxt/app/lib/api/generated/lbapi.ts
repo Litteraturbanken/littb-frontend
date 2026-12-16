@@ -1720,8 +1720,12 @@ export interface components {
         LibraryAllAuthorItem: {
             /** Author Id */
             author_id: string;
+            /** Birth Label */
+            birth_label: string | null;
             /** Birth Year */
             birth_year: number | null;
+            /** Death Label */
+            death_label: string | null;
             /** Death Year */
             death_year: number | null;
             /** Highlights */
