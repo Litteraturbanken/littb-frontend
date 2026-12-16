@@ -179,12 +179,12 @@ function imprintYearTo(year: string): RouteLocationRaw {
                                     >(<span class="text-primary">{{ item.mediaTypeLabel }}</span>)</span
                                 >
                             </div>
-                            <ul v-if="item.highlights.length" class="highlight list-none p-0 m-0">
+                            <ul v-if="item.highlights.length" class="highlight list-none p-0 m-0 sm:overflow-hidden">
                                 <li
                                     v-for="(fragment, fragmentIndex) in item.highlights"
                                     :key="fragmentIndex"
                                     data-library-highlight
-                                    class="text-xs leading-[1.875] relative z-10"
+                                    class="text-xs leading-[1.875] relative z-10 sm:whitespace-nowrap"
                                 >
                                     {{ "”… "
                                     }}<template
