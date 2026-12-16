@@ -66,7 +66,7 @@ test.afterEach(async ({ request }) => resetReader(request))
 test("narrow reader places its shared mobile header above the facsimile", async ({
   page
 }) => {
-  await page.setViewportSize({ width: 665, height: 1000 })
+  await page.setViewportSize({ width: 568, height: 1000 })
   await page.goto(readerPath, { waitUntil: "networkidle" })
 
   const leftCorridor = page.locator("#leftCorridor")

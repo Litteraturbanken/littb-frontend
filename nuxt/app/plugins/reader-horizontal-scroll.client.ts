@@ -85,8 +85,9 @@ export default defineNuxtPlugin({
     const readyRoutes = new Set<string>()
     let initialReaderPositioned = false
     let readyResultsRoute: string | null = null
-    // Match the side-by-side reader layout; narrow screens keep user scroll control.
-    const initialPosition = () => window.innerWidth >= 1024
+    // Like production (reading_controller.js), wider windows scroll the
+    // side-by-side reader into view; narrow screens keep user scroll control.
+    const initialPosition = () => window.innerWidth > 768
       ? { left: 1000, top: 0 }
       : false as const
 

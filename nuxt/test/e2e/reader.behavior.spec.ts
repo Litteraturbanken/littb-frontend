@@ -2963,20 +2963,31 @@ test("Reader sidebar reveals one delayed text-only tooltip only for a distinct f
   expect(problems).toEqual([])
 })
 
-for (const width of [390, 818, 1023, 1024, 1280]) {
-  test(`reader initial autoscroll follows the desktop breakpoint at ${width}px`, async ({ page }) => {
+// Production scrolls the side-by-side reader into view above 768px.
+for (const width of [390, 768, 769, 1023, 1024, 1280]) {
+  test(`reader initial autoscroll follows the production breakpoint at ${width}px`, async ({
+    isMobile,
+    page
+  }) => {
     await page.setViewportSize({ width, height: 670 })
     await page.goto(readerPath, { waitUntil: "networkidle" })
-    if (width < 1024) {
+    if (width <= 768) {
       expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0])
-      await page.evaluate(() => window.scrollTo(0, 200))
+      // The side-by-side page at 768px is shorter than the stacked one.
+      const userScroll = await page.evaluate(() => Math.min(
+        200,
+        document.documentElement.scrollHeight - window.innerHeight
+      ))
+      if (!isMobile) expect(userScroll).toBeGreaterThan(0)
+      await page.evaluate(top => window.scrollTo(0, top), userScroll)
       await page.waitForTimeout(300)
-      expect(await page.evaluate(() => window.scrollY)).toBe(200)
+      expect(await page.evaluate(() => window.scrollY)).toBe(userScroll)
     } else {
       const target = await page.evaluate(
         () => Math.min(1000, document.documentElement.scrollWidth - window.innerWidth)
       )
-      if (width === 1024) expect(target).toBeGreaterThan(0)
+      // Mobile emulation zooms out to the whole side-by-side layout.
+      if (width === 769 && !isMobile) expect(target).toBeGreaterThan(0)
       await expect.poll(() => page.evaluate(() => window.scrollX)).toBe(target)
     }
   })

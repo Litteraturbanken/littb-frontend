@@ -4,7 +4,10 @@ const readerPath = "/författare/SöderbergH/titlar/DoktorGlas/sida/-2/etext"
 const routes = ["/", "/bibliotek", "/sök", "/epub", "/presentationer", "/om/ide", "/författare/StrindbergA", readerPath]
 
 for (const width of [375, 390, 768]) {
-  test(`original mobile navigation stays visible across page types at ${width}px`, async ({ page }) => {
+  test(`original mobile navigation stays visible across page types at ${width}px`, async ({
+    isMobile,
+    page
+  }) => {
     await page.setViewportSize({ width, height: 844 })
     for (const route of routes) {
       await page.goto(route)
@@ -13,8 +16,13 @@ for (const width of [375, 390, 768]) {
       await expect(navigation, route).toBeVisible()
       await expect(navigation.getByRole("link", { name: "Biblioteket", exact: true })).toBeVisible()
       await expect(page.locator(".site-menu-toggle, .mobile-navigation-menu")).toHaveCount(0)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), route)
-        .toBeLessThanOrEqual(1)
+      // Like production, the reader stays beside the navigation above phone
+      // widths and scrolls sideways (reader-layout-breakpoint spec).
+      const readerSideBySide = route === readerPath && width > 568 && !isMobile
+      if (!readerSideBySide) {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), route)
+          .toBeLessThanOrEqual(1)
+      }
       if (["/bibliotek", "/sök", "/epub", "/presentationer", "/om/ide"].includes(route)) {
         await expect(page.locator("html"), route).not.toHaveCSS("background-image", "none")
         await expect(page.locator("body"), route).not.toHaveCSS("background-image", "none")
