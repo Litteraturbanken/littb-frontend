@@ -78,8 +78,7 @@ function librarySort(mode: LibraryMode, value: unknown): LibrarySortKey {
   return epubSortKey(value)
 }
 
-function libraryPage(mode: LibraryMode, value: unknown): number {
-  if (mode === "authors") return 1
+function libraryPage(value: unknown): number {
   const parsed = Number(queryValue(value))
   return Number.isSafeInteger(parsed) && parsed >= 1
     ? parsed
@@ -101,7 +100,7 @@ export function parseLibraryRouteState<AdvancedFilters>(
     mode,
     filter: queryValue(query.filter),
     sort: librarySort(mode, query.sort),
-    page: libraryPage(mode, query.sida),
+    page: libraryPage(query.sida),
     hide1800: mode === "latest" && query.hide1800 !== undefined,
     downloadMode,
     advanced: query.avancerat !== undefined && queryAdvanced(query.avancerat),

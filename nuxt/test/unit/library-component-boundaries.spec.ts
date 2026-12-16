@@ -1522,7 +1522,7 @@ describe("Library component ownership", () => {
     target.remove()
   })
 
-  test("renders author rows, disclosure, and result states", async () => {
+  test("renders author rows, pagination, and result states", async () => {
     const target = document.createElement("div")
     document.body.append(target)
     const [{ createApp, h, nextTick, ref }, { default: LibraryAuthorResults }] = await Promise.all([
@@ -1558,9 +1558,8 @@ describe("Library component ownership", () => {
       failed: false
     })
     const loading = ref(false)
-    const showAllTarget = ref(4)
     const selectedSorts: string[] = []
-    let showAllCount = 0
+    const selectedPages: number[] = []
     const NuxtLink = {
       props: { to: { type: [String, Object], required: true }, custom: Boolean },
       setup(props: { to: string; custom: boolean }, { slots }: { slots: { default?: (slotProps?: { href: string }) => unknown[] } }) {
@@ -1578,10 +1577,18 @@ describe("Library component ownership", () => {
         ],
         sortReversed: false,
         loading: loading.value,
-        showAll: true,
-        showAllTarget: showAllTarget.value,
+        pagination: {
+          currentPage: 1,
+          pageCount: 2,
+          previous: null,
+          next: "/bibliotek?visa=authors&sida=2",
+          entries: [
+            { key: "page-1", page: 1, label: "1", to: "/bibliotek?visa=authors", ellipsis: false },
+            { key: "page-2", page: 2, label: "2", to: "/bibliotek?visa=authors&sida=2", ellipsis: false }
+          ]
+        },
         onSelectSort: (sort: string) => selectedSorts.push(sort),
-        onShowAll: () => { showAllCount += 1 }
+        onSelectPage: (page: number) => selectedPages.push(page)
       })
     })
     app.component("NuxtLink", NuxtLink)
@@ -1593,23 +1600,19 @@ describe("Library component ownership", () => {
       .toBe("/författare/august-strindberg")
     expect(target.querySelector("[data-library-author-name]")?.textContent?.trim())
       .toBe("Strindberg, August")
-    expect(target.querySelector("[data-library-authors-show-all]")?.textContent?.trim())
-      .toBe("Visa alla 4 träffar")
-    response.value = { ...response.value, hits: 10_001 }
-    showAllTarget.value = 10_000
-    await nextTick()
-    expect(target.querySelector("[data-library-authors-show-all]")?.textContent?.trim())
-      .toBe("Visa de första 10 000 av 10 001 träffar")
+    expect(target.querySelector("[data-library-authors-show-all]")).toBeNull()
+    expect(target.querySelector("[data-library-page=\"2\"]")?.getAttribute("href"))
+      .toBe("/bibliotek?visa=authors&sida=2")
     expect(target.querySelector('[data-library-sort="popularitet"]')?.getAttribute("aria-current"))
       .toBe("true")
     expect(sortDescription(target, "popularitet")?.textContent)
       .toContain("Aktiv sortering, fallande")
     expect(target.querySelector(".fa-caret-down")?.getAttribute("aria-hidden")).toBe("true")
     target.querySelector<HTMLAnchorElement>('[data-library-sort="namn"]')?.click()
-    target.querySelector<HTMLButtonElement>("[data-library-authors-show-all]")?.click()
+    target.querySelector<HTMLAnchorElement>("[data-library-pagination-next]")?.click()
     await nextTick()
     expect(selectedSorts).toEqual(["namn"])
-    expect(showAllCount).toBe(1)
+    expect(selectedPages).toEqual([2])
 
     loading.value = true
     await nextTick()
@@ -1618,9 +1621,11 @@ describe("Library component ownership", () => {
       .toBe("Laddar resultat")
     expect(target.querySelector("[data-library-loading] .spinner")?.getAttribute("aria-hidden"))
       .toBe("true")
+    loading.value = false
     response.value = { ...response.value, data: [], hits: 0 }
     await nextTick()
     expect(target.querySelector("[data-library-empty]")?.textContent?.trim()).toBe("Inga träffar.")
+    expect(target.querySelector(".library-pagination")).toBeNull()
     response.value = { ...response.value, failed: true }
     await nextTick()
     expect(target.querySelector("[data-library-error]")?.textContent).toBe("Ett fel uppstod.")
@@ -1652,8 +1657,7 @@ describe("Library component ownership", () => {
           sortOptions: [{ key: "namn", label: "Namn", to: "/bibliotek?visa=authors&sort=namn", active: true }],
           sortReversed: false,
           loading: false,
-          showAll: false,
-          showAllTarget: 0
+          pagination: { currentPage: 1, pageCount: 1, previous: null, next: null, entries: [] }
         }),
         h(LibraryDownloadResults, {
           mode: "pdf",

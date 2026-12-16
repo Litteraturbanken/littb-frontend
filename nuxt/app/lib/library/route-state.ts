@@ -150,7 +150,7 @@ export function libraryRequestState(state: LibraryRouteState): LibraryRequestSta
     mode: state.mode,
     filter: state.filter,
     sort: state.sort,
-    page: state.mode === "authors" ? 1 : state.page,
+    page: state.page,
     hide1800: state.hide1800,
     downloadMode: state.downloadMode,
     advancedFilters: state.advancedFilters

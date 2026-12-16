@@ -1264,7 +1264,7 @@ test("hydrated Authors rows publish the authoritative author response count", as
   await setLibraryDelay(request, "counts", { mode: "parts", filters: libraryFilters() })
 
   await page.goto("/bibliotek?visa=authors&sort=namn", { waitUntil: "domcontentloaded" })
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(150)
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(100)
   await expect(page.locator('[data-library-tab="authors"]')).toContainText(": 156")
   await expect(page.locator('[data-library-tab="works"]')).toContainText(": 3")
   await expect(page.locator('[data-library-tab="parts"]')).toContainText(": 201")
@@ -1316,7 +1316,7 @@ test("a failed ordinary PDF summary leaves active search rows and sibling counts
   await expect(page.locator('[data-library-tab="pdf"]')).toHaveText("PDF")
 })
 
-test("Författare hydrates 150 rows and expands the legacy Visa alla disclosure", async ({
+test("Författare pages 100 rows at a time with the shared Library pager", async ({
   page,
   request
 }) => {
@@ -1325,26 +1325,30 @@ test("Författare hydrates 150 rows and expands the legacy Visa alla disclosure"
     { waitUntil: "networkidle" }
   )
 
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(150)
-  await expect(page.locator("[data-library-pagination-next]")).toHaveCount(0)
-  const showAll = page.locator("[data-library-authors-show-all]")
-  await expect(showAll).toContainText("Visa alla")
-  await expect(showAll).toContainText("151")
-  expect(new URL(page.url()).searchParams.has("sida")).toBe(false)
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(51)
+  await expect(page.locator("[data-library-authors-show-all]")).toHaveCount(0)
+  await expect(page.locator('[data-library-page="2"]')).toHaveAttribute("aria-current", "page")
+  await expect(page.locator("[data-library-pagination-next]")).toHaveAttribute("aria-disabled", "true")
+  expect(new URL(page.url()).searchParams.get("sida")).toBe("2")
 
   await reset(request)
-  await showAll.click()
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(151)
-  await expect(showAll).toHaveCount(0)
+  await page.locator("[data-library-pagination-previous]").click()
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(100)
+  await expect(page.locator('[data-library-page="1"]')).toHaveAttribute("aria-current", "page")
+  await expect.poll(() => new URL(page.url()).searchParams.has("sida")).toBe(false)
 
+  await reset(request)
+  await page.locator("[data-library-pagination-next]").click()
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(51)
+  await expect.poll(() => new URL(page.url()).searchParams.get("sida")).toBe("2")
   const visibleRequests = (await allRelevanceRequests(request)).filter(
     entry => entry.body.mode === "authors"
   )
   expect(visibleRequests).toHaveLength(1)
-  expect(visibleRequests[0]?.body).toMatchObject({ mode: "authors", limit: 151 })
+  expect(visibleRequests[0]?.body).toMatchObject({ mode: "authors", limit: 200 })
 })
 
-test("a failed author expansion reports its error and recovers through a fresh author intent", async ({
+test("a failed author page reports its error and a fresh sort returns to page one", async ({
   page,
   request
 }) => {
@@ -1352,13 +1356,13 @@ test("a failed author expansion reports its error and recovers through a fresh a
     "/bibliotek?visa=authors&sort=namn&filter=många-författare",
     { waitUntil: "networkidle" }
   )
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(150)
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(100)
 
   await reset(request)
   await request.put(`${fixture}/_library_v2/failures`, {
     data: { operation: "search", mode: "authors" }
   })
-  await page.locator("[data-library-authors-show-all]").click()
+  await page.locator("[data-library-pagination-next]").click()
 
   await expect(page.locator("[data-library-error]")).toHaveText("Ett fel uppstod.")
   await expect(page.getByRole("alert")).toHaveCount(1)
@@ -1366,37 +1370,31 @@ test("a failed author expansion reports its error and recovers through a fresh a
 
   await request.delete(`${fixture}/_library_v2/failures`)
   await page.locator('[data-library-sort="popularitet"]').click()
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(150)
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(100)
   await expect(page.locator("[data-library-error]")).toHaveCount(0)
-  await page.locator("[data-library-authors-show-all]").click()
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(151)
+  await expect.poll(() => new URL(page.url()).searchParams.has("sida")).toBe(false)
 
   expect((await libraryV2Requests(request)).search.map(entry => entry.body.limit))
-    .toEqual([151, 150, 151])
+    .toEqual([200, 150])
 })
 
-test("Författare truthfully caps and completes a show-all request at the backend limit", async ({
+test("Författare canonicalizes pages beyond the backend author limit", async ({
   page,
   request
 }) => {
   await page.goto(
-    "/bibliotek?visa=authors&sort=namn&filter=över-tio-tusen-författare",
+    "/bibliotek?visa=authors&sort=namn&filter=över-tio-tusen-författare&sida=101",
     { waitUntil: "networkidle" }
   )
 
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(150)
-  const showAll = page.locator("[data-library-authors-show-all]")
-  await expect(showAll).toHaveText(/Visa de första 10 000 av 10 001 träffar/)
-
-  await reset(request)
-  await showAll.click()
-  await expect(page.locator("[data-library-author-row]")).toHaveCount(10_000)
-  await expect(showAll).toHaveCount(0)
-  const visibleRequests = (await allRelevanceRequests(request)).filter(
+  expect(new URL(page.url()).searchParams.get("sida")).toBe("100")
+  await expect(page.locator("[data-library-author-row]")).toHaveCount(100)
+  await expect(page.locator('[data-library-page="100"]')).toHaveAttribute("aria-current", "page")
+  await expect(page.locator("[data-library-pagination-next]")).toHaveAttribute("aria-disabled", "true")
+  const authorRequests = (await allRelevanceRequests(request)).filter(
     entry => entry.body.mode === "authors"
   )
-  expect(visibleRequests).toHaveLength(1)
-  expect(visibleRequests[0]?.body).toMatchObject({ mode: "authors", limit: 10_000 })
+  expect(authorRequests.every(entry => "limit" in entry.body && entry.body.limit === 10_000)).toBe(true)
 })
 
 test("Works titles are black keyboard disclosures linked to their representation actions", async ({

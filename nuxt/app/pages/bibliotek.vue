@@ -49,7 +49,12 @@ import {
     type PartSortKey,
     type RelevanceSortKey
 } from "~/lib/library/navigation"
-import { canonicalLibraryResultPage } from "~/lib/library/result-pagination"
+import {
+    authorPageRows,
+    authorPaginationTotal,
+    authorRequestLimit,
+    canonicalLibraryResultPage
+} from "~/lib/library/result-pagination"
 import {
     canonicalLibraryNarrowingKeywords,
     libraryQueryValue as queryValue,
@@ -205,12 +210,9 @@ type LibraryPrimaryState = Pick<
     "mode" | "filter" | "sort" | "page" | "hide1800" | "downloadMode" | "advancedFilters"
 >
 
-const AUTHOR_EXPANSION_LIMIT = 10_000
-
 function librarySearchState(
     state: LibraryPrimaryState,
-    reverse: boolean,
-    authorLimit = 150
+    reverse: boolean
 ): LibrarySearchState {
     const common = {
         filters: libraryFilterState(state.filter, state.advancedFilters),
@@ -229,7 +231,7 @@ function librarySearchState(
                 ...common,
                 mode: state.mode,
                 sort: authorSortKey(state.sort),
-                limit: authorLimit
+                limit: authorRequestLimit(state.page)
             }
         case "works":
             return {
@@ -302,17 +304,29 @@ async function fetchLibraryCount(
     }
 }
 
+function authorResultPage(pageData: LibraryPageState, page: number): LibraryPageState {
+    if (pageData.mode !== "authors") return pageData
+    // The authors endpoint returns the sorted prefix through this page; render only the page.
+    return {
+        mode: pageData.mode,
+        response: {
+            ...pageData.response,
+            data: authorPageRows(pageData.response.data, page),
+            paginationTotal: authorPaginationTotal(pageData.response.hits)
+        }
+    }
+}
+
 async function fetchLibraryPageData(
     state: LibraryPrimaryState,
     signal?: AbortSignal,
-    reverse = false,
-    authorLimit = 150
+    reverse = false
 ): Promise<LibraryPageState> {
     try {
-        const body = buildLibrarySearchRequest(librarySearchState(state, reverse, authorLimit))
+        const body = buildLibrarySearchRequest(librarySearchState(state, reverse))
         const { data } = await libraryClient.POST("/library/search", { body, signal })
         if (!data || data.mode !== state.mode) return emptyPageData(state.mode, true)
-        return toLibrarySearchView(data)
+        return authorResultPage(toLibrarySearchView(data), state.page)
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") throw error
         return emptyPageData(state.mode, true)
@@ -448,7 +462,7 @@ function canonicalResultPage(
     state: QueryState,
     pageData: LibraryPageState
 ): number | null {
-    if (pageData.mode === "authors" || pageData.response.failed) return null
+    if (pageData.response.failed) return null
     const total = pageData.response.paginationTotal
         ?? ("distinctHits" in pageData.response ? pageData.response.distinctHits : pageData.response.hits)
     return canonicalLibraryResultPage(state.page, total)
@@ -957,9 +971,7 @@ function queryFor(state: QueryState): LocationQuery {
     if (queryIncludesLibraryMode(state)) query.visa = state.mode
     if (state.filter) query.filter = state.filter
     if (state.mode !== "all" || state.sort !== "relevans") query.sort = state.sort
-    if (state.mode !== "authors" && state.page > 1) {
-        query.sida = String(state.page)
-    }
+    if (state.page > 1) query.sida = String(state.page)
     if (state.mode === "latest" && state.hide1800) query.hide1800 = null
     if (state.downloadMode) query.nedladdning = "1"
     return query
@@ -1186,32 +1198,6 @@ function capturePagerPosition(version: number) {
         if (version !== requestVersion || fullPath !== route.fullPath || !pager.isConnected) return
         window.scrollBy({ top: pager.getBoundingClientRect().top - viewportTop, behavior: "instant" })
     }
-}
-
-async function loadAllAuthors() {
-    const state = currentState()
-    if (
-        state.mode !== "authors" ||
-        authorResults.value.failed ||
-        authorResults.value.data.length >= authorShowAllTarget.value
-    )
-        return
-    const version = invalidateIntent()
-    const activeController = new AbortController()
-    controller = activeController
-    loading.value = true
-    const pageData = await fetchLibraryPageData(
-        state,
-        activeController.signal,
-        isSortReversed(state.mode, state.sort),
-        authorShowAllTarget.value
-    ).catch(() => null)
-    if (version !== requestVersion || activeController.signal.aborted) return
-    if (pageData?.mode === "authors") {
-        authorResults.value = pageData.response
-    }
-    loading.value = false
-    if (controller === activeController) controller = null
 }
 
 function toggle1800() {
@@ -1581,9 +1567,7 @@ function applyStateModeParams(params: URLSearchParams, state: LibraryHrefState):
 }
 
 function applyStatePagingParams(params: URLSearchParams, state: LibraryHrefState): void {
-    if (state.page !== undefined && state.mode !== "authors") {
-        params.set("sida", String(state.page))
-    }
+    if (state.page !== undefined) params.set("sida", String(state.page))
     if (state.mode === "latest" && state.hide1800) params.set("hide1800", "")
     if ((state.downloadMode ?? downloadMode.value) && state.mode === "works") {
         params.set("nedladdning", "1")
@@ -1848,12 +1832,6 @@ const browseImprintYearTargets = computed<readonly LibraryImprintYearTarget[]>((
     )
 )
 
-const authorShowAllTarget = computed(() =>
-    Math.min(AUTHOR_EXPANSION_LIMIT, authorResults.value.hits)
-)
-const authorShowAll = computed(() =>
-    authorResults.value.data.length < authorShowAllTarget.value
-)
 const downloadResultMode = computed<"epub" | "pdf">(() =>
     currentMode.value === "pdf" ? "pdf" : "epub"
 )
@@ -1888,7 +1866,7 @@ const pdfTabCount = computed(() =>
 function currentResultHitCount(): number {
     if (currentMode.value === "all") return results.value.paginationTotal ?? results.value.hits
     if (currentMode.value === "latest") return latestResults.value.paginationTotal ?? latestResults.value.distinctHits
-    if (currentMode.value === "authors") return 0
+    if (currentMode.value === "authors") return authorResults.value.paginationTotal ?? 0
     if (currentMode.value === "works") return workResults.value.paginationTotal ?? workResults.value.distinctHits
     if (currentMode.value === "parts") return partResults.value.paginationTotal ?? partResults.value.hits
     return (currentMode.value === "pdf" ? pdfResults.value.paginationTotal : epubResults.value.paginationTotal)
@@ -2112,10 +2090,9 @@ onUnmounted(() => {
                         :sort-options="authorSortOptions"
                         :sort-reversed="authorSortReversed"
                         :loading="loading"
-                        :show-all="authorShowAll"
-                        :show-all-target="authorShowAllTarget"
+                        :pagination="browsePagination"
                         @select-sort="selectSort"
-                        @show-all="loadAllAuthors"
+                        @select-page="selectPage"
                     />
                     <LibraryBrowseResults
                         v-else-if="(currentMode === 'works' || currentMode === 'parts') && !downloadMode"
