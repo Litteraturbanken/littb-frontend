@@ -644,7 +644,7 @@
         // wider than what fits once scaled, and scale around the top centre so
         // the column stays centred without horizontal overflow.
         .etext {
-            margin: 5% auto 0;
+            margin: 0 auto;
             max-width: calc(100% / var(--reader-focus-scale, 1));
             min-height: 0;
             transform: scale(var(--reader-focus-scale, 1));
