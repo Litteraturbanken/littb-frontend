@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseHTML } from "linkedom"
 
 import {
@@ -103,6 +103,34 @@ describe("production shortcuts", () => {
     }
     expect(isProductionShortcutGuarded(event(), plain))
       .toBe(false)
+  })
+
+  describe("with a document", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it("ignores an inert closing dialog shell but guards an open dialog", () => {
+      const { document } = parseHTML(`<html><body>
+        <div id="shell" role="dialog" inert><span>stängs</span></div>
+        <div id="plain"></div>
+      </body></html>`)
+      vi.stubGlobal("document", document)
+      const plain = document.querySelector("#plain")!
+      const event = {
+        altKey: false,
+        ctrlKey: false,
+        defaultPrevented: false,
+        isComposing: false,
+        key: "ı",
+        metaKey: false,
+        shiftKey: false,
+        target: plain
+      } as unknown as KeyboardEvent
+      expect(isProductionShortcutGuarded(event, plain)).toBe(false)
+      document.querySelector("#shell")!.removeAttribute("inert")
+      expect(isProductionShortcutGuarded(event, plain)).toBe(true)
+    })
   })
 
   it("maps only the public unmodified shell keys to Nuxt destinations", () => {

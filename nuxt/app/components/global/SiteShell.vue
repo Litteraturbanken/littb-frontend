@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Component } from "vue"
+
 import {
   isProductionShortcutGuarded,
   isPublicShellPasteGuarded,
@@ -19,6 +21,12 @@ const quickSearchOpen = ref(false)
 const quickSearchPresented = ref(false)
 const quickSearchInfoRequested = ref(false)
 const quickSearchTrigger = ref<HTMLAnchorElement | null>(null)
+// The dialog chunk loads on first use. Until it has loaded nothing is shown,
+// and the dialog itself owns the background blur once it mounts, so a slow or
+// failed chunk can never leave a blurred page without a dialog to close.
+const quickSearchComponent = shallowRef<Component | null>(null)
+let quickSearchLoad: Promise<void> | null = null
+let quickSearchLoadFailed = false
 const layoutFontsLoading = ref(true)
 const mounted = ref(false)
 // Keep kerning pairs in one Requiem face on every route.
@@ -52,6 +60,11 @@ useHead({
 })
 
 function onShellKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && quickSearchOpen.value && !quickSearchComponent.value) {
+    // Escape cancels an open that is still waiting for the dialog chunk.
+    resetQuickSearch()
+    return
+  }
   if (isProductionShortcutGuarded(event)) return
   if (event.key === "s") {
     event.preventDefault()
@@ -83,7 +96,31 @@ function openQuickSearch(showContextInfo = false): void {
   quickSearchInfoRequested.value = showContextInfo
   quickSearchPresented.value = true
   quickSearchOpen.value = true
-  document.body.classList.add("modal-open")
+  loadQuickSearch()
+}
+
+function resetQuickSearch(): void {
+  quickSearchOpen.value = false
+  quickSearchPresented.value = false
+  quickSearchInfoRequested.value = false
+}
+
+function loadQuickSearch(): void {
+  if (quickSearchLoadFailed) {
+    // The browser keeps a failed dynamic import failed for this document, so
+    // asking again (typically a chunk removed by a deploy) reloads the page.
+    resetQuickSearch()
+    const { pathname, search, hash } = window.location
+    reloadNuxtApp({ path: `${pathname}${search}${hash}`, persistState: true })
+    return
+  }
+  quickSearchLoad ??= import("./QuickSearch.vue").then(module => {
+    quickSearchComponent.value = markRaw(module.default)
+  }, (error: unknown) => {
+    quickSearchLoadFailed = true
+    resetQuickSearch()
+    console.error("Snabbsökningen kunde inte laddas.", error)
+  })
 }
 
 function closeQuickSearch(): void {
@@ -98,7 +135,9 @@ function closeQuickSearch(): void {
 }
 
 watch(quickSearchOpen, open => {
-  if (!open) void nextTick(() => quickSearchTrigger.value?.focus())
+  if (open) return
+  quickSearchInfoRequested.value = false
+  void nextTick(() => quickSearchTrigger.value?.focus())
 })
 
 function onShellPaste(event: ClipboardEvent) {
@@ -209,8 +248,9 @@ onBeforeUnmount(() => {
         <div id="reader-facsimile-toolkit" />
       </div>
     </div>{{ " " }}
-    <LazyQuickSearch
-      v-if="quickSearchPresented"
+    <component
+      :is="quickSearchComponent"
+      v-if="quickSearchPresented && quickSearchComponent"
       v-model="quickSearchOpen"
       initially-open
       :show-context-info-initially="quickSearchInfoRequested"

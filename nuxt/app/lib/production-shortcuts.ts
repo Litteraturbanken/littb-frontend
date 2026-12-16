@@ -29,9 +29,11 @@ function dialogTarget(target: EventTarget | null): boolean {
   return (target as Element).closest('dialog[open], [role="dialog"]') !== null
 }
 
+// A closed dialog shell may stay in the DOM, inert, while its leave transition
+// runs. It is no longer open and must not swallow the shell shortcuts.
 function openDialog(): boolean {
   return typeof document !== "undefined"
-    && document.querySelector('dialog[open], [role="dialog"]') !== null
+    && document.querySelector('dialog[open], [role="dialog"]:not([inert])') !== null
 }
 
 function hasFocusedPasteOwner(target: EventTarget | null): boolean {
