@@ -715,11 +715,10 @@ const focusTextScaleInitialized = useState(
   `reader-focus-scale-initialized:${focusStateKey}`,
   () => false
 )
+// Läsfokus scales only the etext column (see reader.scss), so the scaled text
+// stays centred and within the window instead of widening the whole page.
 const focusReaderStyle = computed(() => focusMode.value && etextReader.value
-  ? {
-      transform: `scaleX(${focusTextScale.value}) scaleY(${focusTextScale.value})`,
-      transformOrigin: "left top"
-    }
+  ? { "--reader-focus-scale": String(focusTextScale.value) }
   : undefined
 )
 const ocrMode = computed(() => Boolean(
