@@ -184,7 +184,7 @@ function imprintYearTo(year: string): RouteLocationRaw {
                                     v-for="(fragment, fragmentIndex) in item.highlights"
                                     :key="fragmentIndex"
                                     data-library-highlight
-                                    class="text-xs leading-normal relative z-10"
+                                    class="text-xs leading-[1.875] relative z-10"
                                 >
                                     {{ "”… "
                                     }}<template
