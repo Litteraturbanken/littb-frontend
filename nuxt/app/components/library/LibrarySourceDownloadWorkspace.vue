@@ -425,7 +425,7 @@ onUnmounted(() => {
         </div>
     </div>
     <div>
-        <div class="dl ml-4 p-4 sticky flex flex-col overflow-auto">
+        <div class="dl ml-4 p-4 sticky flex flex-col overflow-y-auto overflow-x-hidden">
             <h3 class="uppercase text-xl mt-2 mb-2">Valda verk</h3>
             <div class="footer">
             <button
@@ -560,7 +560,8 @@ onUnmounted(() => {
                         <button
                             type="button"
                             data-library-selected-work
-                            class="download_item hover:line-through bg-transparent border-0 p-0 text-left"
+                            class="download_item hover:line-through bg-transparent border-0 p-0 text-left block w-full"
+                            :title="`${item.surname} ${item.title}`"
                             @click="toggleSourceWork(item)"
                         >
                             <span class="sc">{{ item.surname }}</span> {{ item.title }}
