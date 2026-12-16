@@ -3915,15 +3915,32 @@ test("keeps work-search submission on the current page for empty or invalid hit 
   const searchbox = page.locator(".reader-context .searchbox")
   const input = searchbox.getByRole("searchbox")
 
-  await input.fill("inga")
-  await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
-  await expect(searchbox.getByRole("status")).toHaveText("Inga träffar.")
-  await expect(page).toHaveURL(`${readerPath}?show_search_work`)
-
   await input.fill("malformed-response")
   await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
   await expect(searchbox.getByRole("status")).toHaveText("Sökningen kunde inte genomföras.")
   await expect(page).toHaveURL(`${readerPath}?show_search_work`)
+  await expect(page.locator("#search_nav")).toHaveCount(0)
+
+  // A search without hits opens the hit panel on the same page, like the
+  // legacy reader's "0 sökträffar", instead of a hint that is easy to miss.
+  await input.fill("inga")
+  await searchbox.getByRole("button", { name: "Sök", exact: true }).click()
+  await expect(page).toHaveURL(
+    `${readerPath}?show_search_work&q=inga&hit=0&snapshot=gen-fixture-0001`
+  )
+  const searchNav = page.locator("#search_nav")
+  await expect(searchNav.locator(".text").first()).toContainText("0 sökträffar")
+  await expect(searchNav).toContainText("Inga träffar.")
+  await expect(searchNav.getByRole("button", { name: "Föregående sökträff" })).toBeDisabled()
+  await expect(searchNav.getByRole("button", { name: "Nästa sökträff" })).toBeDisabled()
+  await expect(searchNav.getByRole("button", { name: "Gå till första träffen" })).toHaveCount(0)
+  await expect(searchNav.getByRole("button", { name: "Gå till sista träffen" })).toHaveCount(0)
+  await expect(searchbox).toBeVisible()
+  await expect(input).toHaveValue("inga")
+
+  await searchNav.getByRole("button", { name: "Stäng träffvisningen" }).click()
+  await expect(page).toHaveURL(readerPath)
+  await expect(page.locator("#search_nav")).toHaveCount(0)
 })
 
 test("a newer work-search submission cancels a delayed first-hit lookup", async ({
