@@ -12,9 +12,12 @@ const props = withDefaults(defineProps<{
   toLabel: string
   fromInputLabel?: string
   toInputLabel?: string
+  // Holds the control's exact place while its year bounds are still loading.
+  pending?: boolean
 }>(), {
   fromInputLabel: "Från tryckår",
-  toInputLabel: "Till tryckår"
+  toInputLabel: "Till tryckår",
+  pending: false
 })
 
 const emit = defineEmits<{
@@ -76,7 +79,7 @@ function publishPointerDraft(event: PointerEvent): void {
 
 function beginPointer(event: PointerEvent): void {
   const track = event.currentTarget
-  if (event.button !== 0 || !(track instanceof HTMLElement)) return
+  if (props.pending || event.button !== 0 || !(track instanceof HTMLElement)) return
   const year = pointerYear(event)
   if (year === null) return
   event.preventDefault()
@@ -114,7 +117,11 @@ function inputValue(event: Event): string {
 </script>
 
 <template>
-  <div class="chronology-controls">
+  <div
+    class="chronology-controls"
+    :class="{ 'chronology-controls--pending': pending }"
+    :aria-busy="pending || undefined"
+  >
     <div
       :class="$attrs.class"
       :data-search-chronology-range="$attrs['data-search-chronology-range']"
@@ -133,6 +140,7 @@ function inputValue(event: Event): string {
         :max="max"
         step="1"
         :value="from"
+        :disabled="pending"
         :aria-label="fromLabel"
         @input="emit('draft', 'from', inputValue($event))"
         @change="emit('commit', 'from', inputValue($event))"
@@ -144,6 +152,7 @@ function inputValue(event: Event): string {
         :max="max"
         step="1"
         :value="to"
+        :disabled="pending"
         :aria-label="toLabel"
         @input="emit('draft', 'to', inputValue($event))"
         @change="emit('commit', 'to', inputValue($event))"
@@ -155,6 +164,7 @@ function inputValue(event: Event): string {
         class="text-sm text-center py-1 px-1"
         type="text"
         :value="from"
+        :disabled="pending"
         :aria-label="fromInputLabel"
         @input="emit('draft', 'from', inputValue($event))"
         @change="emit('commit', 'from', inputValue($event))"
@@ -164,6 +174,7 @@ function inputValue(event: Event): string {
         class="text-sm text-center py-1 px-1"
         type="text"
         :value="to"
+        :disabled="pending"
         :aria-label="toInputLabel"
         @input="emit('draft', 'to', inputValue($event))"
         @change="emit('commit', 'to', inputValue($event))"
@@ -199,6 +210,14 @@ function inputValue(event: Event): string {
   background-position: 10px calc(50% - 2px);
   background-size: calc(100% - 20px) 8px;
   background-repeat: no-repeat;
+}
+
+.chronology-controls--pending .rzslider {
+  background-image: linear-gradient(rgba(122, 20, 0, 0.15), rgba(122, 20, 0, 0.15));
+}
+
+.chronology-controls--pending input[type="range"] {
+  visibility: hidden;
 }
 
 @media (max-width: 1023px) {

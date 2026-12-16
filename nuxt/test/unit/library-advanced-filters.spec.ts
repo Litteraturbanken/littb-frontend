@@ -174,10 +174,12 @@ describe("Library advanced filter integration", () => {
     expect(advancedTarget.querySelector("[data-library-about-authors]")).toBeNull()
     expect(advancedTarget.querySelector("[data-library-chronology-unavailable]")).toBeNull()
     expect(advancedTarget.querySelector("[data-library-chronology-range]")).toBeNull()
+    expect(advancedTarget.querySelector("[data-library-chronology-pending]")).not.toBeNull()
     model.value.chronologyUnavailable = true
     await nextTick()
     expect(advancedTarget.querySelector("[data-library-chronology-unavailable]")?.textContent)
       .toContain("Tidslinjen kunde inte hämtas.")
+    expect(advancedTarget.querySelector("[data-library-chronology-pending]")).toBeNull()
     const gender = advancedTarget.querySelector<HTMLButtonElement>("[data-library-gender]")!
     gender.click()
     await nextTick()
