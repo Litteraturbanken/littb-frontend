@@ -1683,7 +1683,7 @@ function workSearchFullPath(state: CanonicalSearchState | null): string {
 const closeWorkSearchHref = computed(() => workSearchFullPath(null))
 
 type FirstWorkSearchHitResult =
-  | Readonly<{ status: "empty" }>
+  | Readonly<{ status: "empty", snapshot: string }>
   | Readonly<{ status: "error" }>
   | Readonly<{ status: "hit", hit: WorkSearchHit, snapshot: string }>
 
@@ -1720,7 +1720,10 @@ async function requestFirstWorkSearchHit(
     1
   )) return { status: "error" }
   const hit = workSearchHitAt(result.data.items, 0)
-  return hit ? { status: "hit", hit, snapshot: result.data.snapshot } : { status: "empty" }
+  if (hit) return { status: "hit", hit, snapshot: result.data.snapshot }
+  return result.data.total_hits === 0
+    ? { status: "empty", snapshot: result.data.snapshot }
+    : { status: "error" }
 }
 
 async function submitWorkSearch(): Promise<void> {
@@ -1763,13 +1766,17 @@ async function runWorkSearch(state: CanonicalSearchState): Promise<void> {
   try {
     const result = await requestFirstWorkSearchHit(currentReader, state, controller.signal)
     if (generation !== workSearchSubmissionGeneration) return
-    if (result.status !== "hit") {
-      workSearchMessage.value = result.status === "empty"
-        ? "Inga träffar."
-        : "Sökningen kunde inte genomföras."
+    if (result.status === "error") {
+      workSearchMessage.value = "Sökningen kunde inte genomföras."
       return
     }
     const searchFullPath = workSearchFullPath({ ...state, snapshot: result.snapshot })
+    if (result.status === "empty") {
+      // Like the legacy reader, a search without hits stays on this page and
+      // opens the hit panel so it can say "0 sökträffar".
+      await navigateRawFullPath(searchFullPath, false, rawFullPath.value)
+      return
+    }
     await navigateRawFullPath(
       rawHitFullPath(result.hit, searchFullPath),
       false,
@@ -2737,6 +2744,7 @@ ref="sidebarSourceInfoTrigger"
                 @click="navigateToHit((searchState?.hit ?? 0) + 1)"
               ><i class="fa fa-angle-right" /></button>
             </li>
+            <template v-if="hitResponse.total_hits > 0">
             <li><button type="button" class="reader-action-button" @click="navigateToHit(0)">Gå till första träffen</button></li>
             <li><button
               type="button"
@@ -2761,6 +2769,7 @@ ref="sidebarSourceInfoTrigger"
                 ><i class="fa fa-angle-double-right" aria-hidden="true" /></button>
               </form>
             </li>
+            </template>
             </template>
             <li><button type="button" class="reader-action-button" @click="closeWorkSearchHits">Stäng träffvisningen</button></li>
             <li v-if="searchReturnHref">
