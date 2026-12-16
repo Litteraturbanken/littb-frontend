@@ -2514,6 +2514,13 @@ watch(readerRequestIdentity, () => {
                 aria-label="Nästa sida"
                 @click="queueReaderLink($event, draftNextPageName)"
               ><span class="submit btn navicon navicon-visual right ml-[2px]" aria-hidden="true"><i class="fa fa-angle-right right ml-[2px]" /></span>{{ " " }}</a>
+              <a
+                v-else
+                class="disabled mr-[2px] sc -my-[3px] inline-block py-[3px] [&_i]:cursor-default [&_i]:opacity-70 [&_i::before]:text-[#808080]"
+                aria-disabled="true"
+                aria-label="Nästa sida"
+                tabindex="-1"
+              ><span class="submit btn navicon navicon-visual right ml-[2px]" aria-hidden="true"><i class="fa fa-angle-right right ml-[2px]" /></span>{{ " " }}</a>
 
               <span class="expl small ml-1 mt-[14px] inline-block w-[170px] text-xs" aria-hidden="true">Du kan också bläddra med tangentbordets piltangenter.</span>
             </nav>

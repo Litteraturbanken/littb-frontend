@@ -2567,6 +2567,49 @@ test("preserves the production desktop e-text reader layout", async ({ page }, t
   expect(problems).toEqual([])
 })
 
+test("greys out the next-page arrow on the last page without shifting the pager", async ({ page }) => {
+  const problems = captureBrowserProblems(page)
+  const navigation = page.locator(".reader-navigation")
+  const pagerGeometry = () => navigation.evaluate(nav => {
+    const origin = nav.getBoundingClientRect()
+    const box = (selector: string) => {
+      const element = nav.querySelector<HTMLElement>(selector)
+      if (!element) throw new Error(`Missing ${selector}`)
+      const rect = element.getBoundingClientRect()
+      return {
+        left: rect.left - origin.left,
+        top: rect.top - origin.top,
+        width: rect.width,
+        height: rect.height
+      }
+    }
+    return {
+      previous: box('a[aria-label="Föregående sida"] .navicon.left'),
+      next: box('a[aria-label="Nästa sida"] .navicon.right'),
+      explanation: box(".expl")
+    }
+  })
+
+  await page.goto("/författare/SöderbergH/titlar/DoktorGlas/sida/-2/etext", { waitUntil: "networkidle" })
+  await expect(navigation.getByRole("link", { name: "Nästa sida", exact: true })).toBeVisible()
+  const beforeLastPage = await pagerGeometry()
+
+  await page.goto("/författare/SöderbergH/titlar/DoktorGlas/sida/-1/etext", { waitUntil: "networkidle" })
+  await expect(navigation.getByRole("link", { name: "Nästa sida", exact: true })).toHaveCount(0)
+  const disabledNext = navigation.locator('a[aria-label="Nästa sida"][aria-disabled="true"]')
+  await expect(disabledNext).toHaveCount(1)
+  await expect(disabledNext).not.toHaveAttribute("href")
+  await expect(disabledNext).toHaveAttribute("tabindex", "-1")
+  await expect(disabledNext.locator(".navicon.right")).toBeVisible()
+  const disabledIcon = await disabledNext.locator(".navicon.right i").evaluate(icon => ({
+    color: getComputedStyle(icon, "::before").color,
+    opacity: getComputedStyle(icon).opacity
+  }))
+  expect(disabledIcon).toEqual({ color: "rgb(128, 128, 128)", opacity: "0.7" })
+  expect(await pagerGeometry()).toEqual(beforeLastPage)
+  expect(problems).toEqual([])
+})
+
 test("preserves a work's fixed e-text width below the desktop breakpoint", async ({ page }) => {
   const problems = captureBrowserProblems(page)
   await page.setViewportSize({ width: 577, height: 747 })
@@ -3094,6 +3137,9 @@ test("faksimil page navigation preserves queries and restores scan identity", as
   await expect(page).toHaveURL(`/författare/LagerlöfS/titlar/GostaBerlingsSaga/sida/5/faksimil${query}`)
   await expect(image).toHaveAttribute("src", facsimileSource(3, 12))
   await expect(page.getByRole("link", { name: "Nästa sida" })).toHaveCount(0)
+  await expect(page.locator(
+    '.reader-navigation a[aria-label="Nästa sida"][aria-disabled="true"] .navicon.right'
+  )).toBeVisible()
 
   expect(documentRequests).toEqual([])
   expect(readerApiRequests).toEqual([])
