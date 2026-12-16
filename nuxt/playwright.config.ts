@@ -151,7 +151,11 @@ export function createPlaywrightConfig({
       testMatch: /e2e\/requiem-kerning\.behavior\.spec\.ts/,
       use: {
         ...devices["Desktop Firefox"],
-        viewport: { width: 1440, height: 1000 }
+        viewport: { width: 1440, height: 1000 },
+        // Firefox starts in a few seconds; where it cannot start at all (as in
+        // a macOS sandbox that blocks its content sandbox) fail after 30 s
+        // rather than Playwright's 180 s default for every attempt.
+        launchOptions: { timeout: 30_000 }
       }
     },
     {

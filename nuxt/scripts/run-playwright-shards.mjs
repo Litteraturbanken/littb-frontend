@@ -48,7 +48,7 @@ export function createShardPlan({
   shardCount,
   fixtureBase = 4100,
   nuxtBase = 3000,
-  svenskaEmbedBase = 4200,
+  svenskaEmbedBase,
   runRoot,
   artifactRoot,
   playwrightCli
@@ -107,7 +107,12 @@ export function createShardPlan({
   })
 }
 
-export async function superviseShardPlans(plans, spawnShard, cleanup = async () => {}) {
+export async function superviseShardPlans(
+  plans,
+  spawnShard,
+  cleanup = async () => {},
+  { failFast = true } = {}
+) {
   const children = []
   const settled = new Set()
   let firstFailure = 0
@@ -124,6 +129,7 @@ export async function superviseShardPlans(plans, spawnShard, cleanup = async () 
       settled.add(index)
       if (code !== 0 && firstFailure === 0) {
         firstFailure = code
+        if (!failFast) return
         children.forEach((sibling, siblingIndex) => {
           if (!settled.has(siblingIndex)) sibling.terminate()
         })
@@ -295,7 +301,7 @@ async function main() {
   const nuxtBase = environmentPort(process.env.LITTB_NUXT_TEST_PORT, 3000, "LITTB_NUXT_TEST_PORT")
   const svenskaEmbedBase = environmentPort(
     process.env.LITTB_SVENSKA_EMBED_PORT,
-    4200,
+    undefined,
     "LITTB_SVENSKA_EMBED_PORT"
   )
   const runId = `${Date.now()}-${process.pid}`
@@ -339,7 +345,10 @@ async function main() {
         } else {
           console.error(`Playwright failure diagnostics: ${artifactRoot}`)
         }
-      }
+      },
+      // LITTB_E2E_KEEP_GOING=1 lets the other shards finish after one fails,
+      // so a single run reports every failure instead of the first shard's.
+      { failFast: process.env.LITTB_E2E_KEEP_GOING !== "1" }
     )
     process.exitCode = signalExitCode || code
   } finally {

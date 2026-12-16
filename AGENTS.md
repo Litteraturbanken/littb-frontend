@@ -32,5 +32,15 @@ and several components at once (`--component=library,text-search`). The spec
 groups live in `nuxt/scripts/e2e-components.mjs`; add a spec there when it
 covers a component but is not named after it.
 
+Each shard runs one worker against its own Nuxt dev server and fixture API,
+and tests are spread over shards one by one. The runner picks the shard count
+from the CPU count and the number of selected tests (at most six); override it
+with `LITTB_PLAYWRIGHT_SHARDS` or `LITTB_E2E_BEHAVIOR_SHARDS` /
+`LITTB_E2E_VISUAL_SHARDS`. Runs in parallel worktrees need their own ports:
+give each a `LBAPI_FIXTURE_PORT` and `LITTB_NUXT_TEST_PORT` at least 20 apart
+(shard N uses fixture ports base + 3N to base + 3N + 2, the last being the
+Svenska embed). `LITTB_E2E_KEEP_GOING=1` lets the other shards and the visual
+lane finish after a failure, so one run lists every failure.
+
 The full `yarn test:e2e` suite is run once on the combined `stage` merge
 before a Stage deploy, not in every feature worktree.

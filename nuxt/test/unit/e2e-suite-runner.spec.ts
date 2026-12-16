@@ -2,11 +2,12 @@ import { describe, expect, test } from "vitest"
 
 import {
   collectedTestCount,
-  createE2eSuitePhases
+  createE2eSuitePhases,
+  withShardCount
 } from "../../scripts/run-e2e-suite.mjs"
 
 describe("E2E suite lanes", () => {
-  test("uses three behavior shards followed by two visual shards", () => {
+  test("runs the behavior lane before the visual lane, sharded per test", () => {
     expect(createE2eSuitePhases(["--reporter=line"], {})).toEqual([
       {
         args: [
@@ -16,11 +17,12 @@ describe("E2E suite lanes", () => {
           "--project=firefox-typography",
           "--project=webkit-typography",
           "--project=webkit-authors",
+          "--fully-parallel",
           "--reporter=line"
         ],
         env: {
           LITTB_E2E_LANE: "behavior",
-          LITTB_PLAYWRIGHT_SHARDS: "3"
+          LITTB_PLAYWRIGHT_SHARDS: undefined
         }
       },
       {
@@ -28,14 +30,29 @@ describe("E2E suite lanes", () => {
           "--project=desktop-chromium",
           "--project=mobile-chromium",
           "--project=mobile-home-chromium",
+          "--fully-parallel",
           "--reporter=line"
         ],
         env: {
           LITTB_E2E_LANE: "visual",
-          LITTB_PLAYWRIGHT_SHARDS: "2"
+          LITTB_PLAYWRIGHT_SHARDS: undefined
         }
       }
     ])
+  })
+
+  test("sizes unconfigured lanes from the collected test count", () => {
+    const [behavior] = createE2eSuitePhases([], {})
+
+    expect(withShardCount(behavior!, 1_251, 18).env.LITTB_PLAYWRIGHT_SHARDS).toBe("6")
+    expect(withShardCount(behavior!, 30, 18).env.LITTB_PLAYWRIGHT_SHARDS).toBe("2")
+    expect(withShardCount(behavior!, 30, 18).env.LITTB_E2E_LANE).toBe("behavior")
+  })
+
+  test("keeps an explicit shard override regardless of test count", () => {
+    const [behavior] = createE2eSuitePhases([], { LITTB_E2E_BEHAVIOR_SHARDS: "2" })
+
+    expect(withShardCount(behavior!, 1_251, 18).env.LITTB_PLAYWRIGHT_SHARDS).toBe("2")
   })
 
   test("honors a global constrained shard override for both lanes", () => {
@@ -63,6 +80,7 @@ describe("E2E suite lanes", () => {
     expect(phases).toHaveLength(1)
     expect(phases[0]?.args).toEqual([
       "--project=webkit-typography",
+      "--fully-parallel",
       "--grep",
       "kerning"
     ])
@@ -74,8 +92,8 @@ describe("E2E suite lanes", () => {
 
     expect(phases).toHaveLength(2)
     expect(phases.map(phase => phase.args)).toEqual([
-      ["--project=desktop-chromium"],
-      ["--project=desktop-chromium"]
+      ["--project=desktop-chromium", "--fully-parallel"],
+      ["--project=desktop-chromium", "--fully-parallel"]
     ])
   })
 
@@ -121,8 +139,8 @@ describe("E2E component scopes", () => {
     ], {})
 
     expect(phases.map(phase => phase.args)).toEqual([
-      ["--project=desktop-chromium", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"],
-      ["--project=desktop-chromium", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"]
+      ["--project=desktop-chromium", "--fully-parallel", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"],
+      ["--project=desktop-chromium", "--fully-parallel", "-g", "Läsfokus", "test/e2e/reader", "test/e2e/editor-reader"]
     ])
   })
 
