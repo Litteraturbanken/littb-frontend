@@ -1,0 +1,15 @@
+// Modal scroll lock. Bootstrap's `.modal-open { overflow: hidden }` and the
+// headless dialogs' inline `overflow: hidden` on <html> together turned <body>
+// into its own clipping box: the viewport lost its horizontal overflow and
+// reset scrollX to 0. Lock only the viewport, like production (where body's
+// overflow propagates to it), so both scrollbars hide and scrolling stops
+// while the background keeps its offsets. plugins/scroll-lock.client.ts sets
+// [data-scroll-lock] and compensates for the scrollbars.
+body.modal-open {
+    overflow: visible;
+}
+
+html:has(> body.modal-open),
+html[data-scroll-lock] {
+    overflow: hidden !important;
+}
