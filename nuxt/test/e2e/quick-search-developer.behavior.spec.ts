@@ -331,6 +331,9 @@ test("public shell shortcuts preserve guards, remembered Library queries, and hi
   await page.keyboard.press("Escape")
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog", { name: "Snabbsökning" })).toHaveCount(0)
+  // The inert dialog shell stays in the DOM (and guards paste) until its
+  // leave transition ends.
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0)
 
   await focusShell()
   await pasteText(page, "LB8345227")

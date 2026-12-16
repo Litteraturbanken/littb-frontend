@@ -88,6 +88,11 @@ const query = ref("")
 const remoteItems = ref<QuickSearchItem[]>([])
 const correction = ref<string | null>(null)
 const requestState = ref<"idle" | "loading" | "success" | "failure">("idle")
+// The query and outcome of the last settled index request. While a newer
+// request is pending, every row (index hits and static commands alike) keeps
+// rendering for this query, so the whole list changes in one render like red.
+const resultQuery = ref("")
+const resultState = ref<"idle" | "success" | "failure">("idle")
 const developerOutput = ref<DeveloperOutput | null>(null)
 const developerContext = useQuickSearchContext()
 const contextCommandsEnabled = quickSearchContextCommandsEnabled(useRequestURL().hostname, import.meta.dev)
@@ -103,7 +108,7 @@ function inputElement(): HTMLInputElement | null {
 }
 
 const matchingCommands = computed(() => {
-  const prefix = query.value.toLocaleLowerCase("sv-SE")
+  const prefix = resultQuery.value.toLocaleLowerCase("sv-SE")
   if (!prefix || prefix.startsWith("/")) return []
   return commands.filter(command =>
     [command.label, ...(command.aliases ?? [])].some(value =>
@@ -125,34 +130,33 @@ function remoteRow(item: QuickSearchItem, index: number): SearchRow {
   }
 }
 
-const developerRows = computed<SearchRow[]>(() => developerQuickSearchCommands(
-  query.value,
-  developerContext.value,
-  import.meta.dev,
-  contextCommandsEnabled
-).map(command => ({
-  id: command.id,
-  label: command.label,
-  typeLabel: command.typeLabel,
-  mediaTypeLabel: null,
-  url: command.url,
-  correction: false,
-  disabled: false,
-  developerAction: command.action
-})))
+function developerRowsFor(value: string): SearchRow[] {
+  return developerQuickSearchCommands(
+    value,
+    developerContext.value,
+    import.meta.dev,
+    contextCommandsEnabled
+  ).map(command => ({
+    id: command.id,
+    label: command.label,
+    typeLabel: command.typeLabel,
+    mediaTypeLabel: null,
+    url: command.url,
+    correction: false,
+    disabled: false,
+    developerAction: command.action
+  }))
+}
 
 const rows = computed<SearchRow[]>(() => {
   if (!query.value) return []
-  if (query.value.startsWith("/")) return developerRows.value
-  if (requestState.value === "idle") {
-    return developerRows.value
-  }
+  if (query.value.startsWith("/")) return developerRowsFor(query.value)
+  const state = resultState.value
+  if (state === "idle") return []
 
-  const output = requestState.value === "success" || requestState.value === "loading"
-    ? remoteItems.value.map(remoteRow)
-    : []
+  const output = state === "success" ? remoteItems.value.map(remoteRow) : []
 
-  if (requestState.value === "success" && correction.value) {
+  if (state === "success" && correction.value) {
     output.push({
       id: "correction",
       label: correction.value,
@@ -164,7 +168,7 @@ const rows = computed<SearchRow[]>(() => {
       developerAction: null
     })
   } else if (
-    requestState.value === "success" &&
+    state === "success" &&
     remoteItems.value.length === 0
   ) {
     output.push({
@@ -189,7 +193,7 @@ const rows = computed<SearchRow[]>(() => {
     disabled: false,
     developerAction: null
   })))
-  output.push(...developerRows.value)
+  output.push(...developerRowsFor(resultQuery.value))
   return output
 })
 
@@ -207,9 +211,17 @@ function resetResults() {
   remoteItems.value = []
   correction.value = null
   requestState.value = "idle"
+  resultQuery.value = ""
+  resultState.value = "idle"
 }
 
-async function runSearch(value: string, version: number) {
+function settle(value: string, state: "success" | "failure") {
+  resultQuery.value = value
+  resultState.value = state
+  requestState.value = state
+}
+
+async function runSearch(value: string, displayQuery: string, version: number) {
   requestController = new AbortController()
   const controller = requestController
   requestState.value = "loading"
@@ -220,15 +232,15 @@ async function runSearch(value: string, version: number) {
     })
     if (version !== requestVersion) return
     if (error || !data) {
-      requestState.value = "failure"
+      settle(displayQuery, "failure")
       return
     }
     remoteItems.value = data.items
     correction.value = data.correction
-    requestState.value = "success"
+    settle(displayQuery, "success")
   } catch {
     if (version !== requestVersion || controller.signal.aborted) return
-    requestState.value = "failure"
+    settle(displayQuery, "failure")
   } finally {
     if (requestController === controller) requestController = null
   }
@@ -247,7 +259,7 @@ watch(query, value => {
   const version = requestVersion
   debounceTimer = setTimeout(() => {
     debounceTimer = null
-    void runSearch(trimmed, version)
+    void runSearch(trimmed, value, version)
   }, 200)
 })
 
