@@ -287,6 +287,18 @@ function emitChronologyRange(endpoint: ChronologyEndpoint, value: string): void 
     >
         Tidslinjen kunde inte hämtas.
     </div>
+    <div v-else data-library-chronology-pending class="flex">
+        <ChronologyRangeSlider
+            class="mt-3 slider-large chronology_ranges"
+            :min="0"
+            :max="0"
+            from=""
+            to=""
+            from-label="Från tryckår reglage"
+            to-label="Till tryckår reglage"
+            pending
+        />
+    </div>
 </template>
 
 <style scoped>

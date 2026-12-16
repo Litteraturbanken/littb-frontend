@@ -2759,7 +2759,7 @@ test("SPA navigation between Library and its EPUB route updates the complete she
 
 for (const path of ["/bibliotek", "/epub?visa=epub&sort=popularitet"]) {
   for (const failed of [false, true]) {
-    test(`timeline waits for options before showing ${failed ? "failure" : "the range"} on ${path}`, async ({
+    test(`timeline holds its place until options show ${failed ? "failure" : "the range"} on ${path}`, async ({
       page,
       request
     }) => {
@@ -2779,6 +2779,15 @@ for (const path of ["/bibliotek", "/epub?visa=epub&sort=popularitet"]) {
         await expect(page.locator("[data-library-loading]")).toHaveCount(1)
         await expect(page.locator("[data-library-chronology-unavailable]")).toHaveCount(0)
         await expect(page.locator("[data-library-chronology-range]")).toHaveCount(0)
+        // The pending timeline reserves the loaded control's place so later
+        // controls do not move when the year bounds arrive.
+        const pending = page.locator("[data-library-chronology-pending]")
+        await expect(pending).toHaveCount(1)
+        await expect(pending.locator("input")).toHaveCount(4)
+        for (const input of await pending.locator("input").all()) await expect(input).toBeDisabled()
+        const firstTab = page.locator("[data-library-tab]").first()
+        const pendingBox = await pending.boundingBox()
+        const pendingTabTop = (await firstTab.boundingBox())?.y
 
         optionsGate.releaseNext()
         await expect(page.locator("[data-library-loading]")).toHaveCount(0)
@@ -2786,6 +2795,13 @@ for (const path of ["/bibliotek", "/epub?visa=epub&sort=popularitet"]) {
           .toHaveCount(failed ? 1 : 0)
         await expect(page.locator("[data-library-chronology-range]"))
           .toHaveCount(failed ? 0 : 1)
+        await expect(pending).toHaveCount(0)
+        if (!failed) {
+          const rangeBox = await page.locator("[data-library-chronology-range]").boundingBox()
+          expect(rangeBox?.height).toBe(pendingBox?.height)
+          expect(rangeBox?.y).toBe(pendingBox?.y)
+          expect((await firstTab.boundingBox())?.y).toBe(pendingTabTop)
+        }
       } finally {
         optionsGate.releaseAll()
         await page.unroute("**/v2/library/options")
