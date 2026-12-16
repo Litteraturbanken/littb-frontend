@@ -223,6 +223,8 @@ describe("typed Library boundary", () => {
         popularity: 0,
         birth_year: birth,
         death_year: death,
+        birth_label: null,
+        death_label: null,
         highlights: []
       }]
     } satisfies LibrarySearchResponse
@@ -233,6 +235,46 @@ describe("typed Library boundary", () => {
       yearLabel: years,
       mobileYearLabel: years ? `(${years})` : "",
       authorBirth: birth ?? 0
+    })
+  })
+
+  test.each([
+    [null, null, "ca 497 f. Kr.", "ca 406 f. Kr.", "ca 497 f. Kr.–ca 406 f. Kr.", 0],
+    [1849, 1912, "1849", "1912", "1849–1912", 1849],
+    [1849, 1912, undefined, undefined, "1849–1912", 1849]
+  ])("prefers free-text life-date labels over years (%s, %s, %s)", (
+    birth,
+    death,
+    birthLabel,
+    deathLabel,
+    years,
+    authorBirth
+  ) => {
+    const response = {
+      mode: "authors",
+      total_authors: 1,
+      total_works: 1,
+      total_parts: 0,
+      items: [{
+        kind: "author",
+        author_id: "SofoklesS",
+        name_for_index: "Sofokles",
+        popularity: 0,
+        birth_year: birth,
+        death_year: death,
+        // undefined models an API response from before the label fields existed.
+        birth_label: birthLabel as string | null,
+        death_label: deathLabel as string | null,
+        highlights: []
+      }]
+    } satisfies LibrarySearchResponse
+
+    const view = toLibrarySearchView(response)
+    if (view.mode !== "authors") throw new Error("expected authors view")
+    expect(view.response.data[0]).toMatchObject({
+      yearLabel: years,
+      mobileYearLabel: `(${years})`,
+      authorBirth
     })
   })
 

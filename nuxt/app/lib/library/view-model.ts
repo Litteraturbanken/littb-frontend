@@ -193,8 +193,10 @@ function mapPdfItem(item: Extract<AllItem, { kind: "pdf" }>): LibraryResult {
 
 function mapAuthorItem(item: Extract<AllItem, { kind: "author" }>): LibraryResult {
   const [surname = "", ...givenNames] = item.name_for_index.split(",")
-  const birth = knownYear(item.birth_year)
-  const death = knownYear(item.death_year)
+  // Labels keep free-text dates such as "ca 497 f. Kr."; older API responses
+  // only carry the integer years.
+  const birth = item.birth_label ?? knownYear(item.birth_year)
+  const death = item.death_label ?? knownYear(item.death_year)
   const years = formatAuthorYears(birth, death)
   return {
     ...baseResult("author", item.highlights),
