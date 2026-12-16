@@ -198,4 +198,57 @@ describe("ReaderFocusControls link ownership", () => {
     expect(night.getAttribute("aria-label")).toBe("Nattläge")
     expect(night.getAttribute("aria-pressed")).toBe("true")
   })
+
+  test("labels the faksimil size controls like the etext text-size buttons", async () => {
+    const [{ createApp, h, nextTick, ref, watch }, { default: ReaderFocusControls }] =
+      await Promise.all([
+        import("vue"),
+        import("../../app/components/reader/ReaderFocusControls.vue")
+      ])
+    vi.stubGlobal("ref", ref)
+    vi.stubGlobal("watch", watch)
+    onTestFinished(() => vi.unstubAllGlobals())
+    const target = document.createElement("div")
+    document.body.append(target)
+    const selected: number[] = []
+    const app = createApp({
+      setup: () => () => h(ReaderFocusControls, {
+        barVisible: true,
+        largerSizeEnabled: true,
+        mediaType: "faksimil",
+        nextHref: null,
+        nightMode: false,
+        onSelectSize: (delta: number) => selected.push(delta),
+        parts: [],
+        previousHref: null,
+        smallerSizeEnabled: false,
+        startHref: null
+      })
+    })
+    app.mount(target)
+    onTestFinished(() => {
+      app.unmount()
+      target.remove()
+    })
+    await nextTick()
+
+    document.querySelector<HTMLButtonElement>(
+      ".reader-focus-layer .focus-settings-menu > button"
+    )!.click()
+    await nextTick()
+    const menu = document.querySelector<HTMLElement>(".reader-focus-layer .text_menu")!
+    expect(menu.classList.contains("type-faksimil")).toBe(true)
+    expect(menu.querySelector(".fa")).toBeNull()
+    const buttons = [...menu.querySelectorAll<HTMLButtonElement>(".focus-size-buttons > button.btn")]
+    expect(buttons.map(button => [
+      button.getAttribute("aria-label"),
+      button.textContent,
+      button.disabled
+    ])).toEqual([
+      ["Mindre bild", "Mindrebild", true],
+      ["Större bild", "Störrebild", false]
+    ])
+    buttons[1]!.click()
+    expect(selected).toEqual([1])
+  })
 })

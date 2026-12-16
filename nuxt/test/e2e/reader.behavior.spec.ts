@@ -3256,6 +3256,12 @@ test("sparse faksimil Läsfokus controls select nearest sizes", async ({ page })
   const larger = page.getByRole("button", { name: "Större bild" })
   await expect(smaller).toBeDisabled()
   await expect(larger).toBeEnabled()
+  for (const control of [smaller, larger]) {
+    await expect(control).toContainText(/bild/u)
+    const box = (await control.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(32)
+    expect(box.height).toBeGreaterThanOrEqual(32)
+  }
 
   await larger.click()
   await expect(page).toHaveURL(`${sparseFacsimilePath}?bare&storlek=4&fokus#scan`)

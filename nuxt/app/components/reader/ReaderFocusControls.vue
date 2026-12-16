@@ -159,7 +159,11 @@ function navigatePage(event: MouseEvent, href: string): void {
             :aria-expanded="settingsOpen"
             @click="settingsOpen = !settingsOpen"
           ><span class="letters sans bold" aria-hidden="true">A a</span></button>
-          <span v-if="settingsOpen" class="text_menu text focus-menu">
+          <span
+            v-if="settingsOpen"
+            class="text_menu text focus-menu"
+            :class="{ 'type-faksimil': mediaType === 'faksimil' }"
+          >
             <template v-if="mediaType === 'etext'">
               <span class="focus-size-buttons">
                 <button type="button" class="small_text btn btn-small" aria-label="Mindre text" @click="emit('adjustText', -0.1)">Mindre<br>text</button>
@@ -173,20 +177,22 @@ function navigatePage(event: MouseEvent, href: string): void {
                 @click="emit('toggleNight')"
               ><span class="icon" :class="nightMode ? 'off' : 'on'" aria-hidden="true" /><span class="label">{{ nightMode ? "Ljust läge" : "Nattläge" }}</span></button>
             </template>
-            <template v-else>
+            <span v-else class="focus-size-buttons">
               <button
                 type="button"
+                class="small_text btn btn-small"
                 aria-label="Mindre bild"
                 :disabled="!smallerSizeEnabled"
                 @click="emit('selectSize', -1)"
-              ><i class="fa fa-search-minus" aria-hidden="true" /></button>
+              >Mindre<br>bild</button>
               <button
                 type="button"
+                class="btn btn-small"
                 aria-label="Större bild"
                 :disabled="!largerSizeEnabled"
                 @click="emit('selectSize', 1)"
-              ><i class="fa fa-search-plus" aria-hidden="true" /></button>
-            </template>
+              >Större<br>bild</button>
+            </span>
           </span>
         </span>
 
