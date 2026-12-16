@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
+import { e2eComponentFilters, splitComponentSelections } from "./e2e-components.mjs"
 import { terminateProcessTree } from "./run-playwright-shards.mjs"
 
 const behaviorProjects = [
@@ -38,7 +39,9 @@ function configuredLaneShards(environment, laneName, fallback) {
 }
 
 export function createE2eSuitePhases(passthrough = [], environment = process.env) {
-  const selection = splitProjectSelections(passthrough)
+  const componentSelection = splitComponentSelections(passthrough)
+  const componentFilters = e2eComponentFilters(componentSelection.components)
+  const selection = splitProjectSelections(componentSelection.passthrough)
   const selectedProjects = new Set(selection.projects)
   const phases = [
     {
@@ -64,7 +67,8 @@ export function createE2eSuitePhases(passthrough = [], environment = process.env
     return [{
       args: [
         ...projects.map(project => `--project=${project}`),
-        ...selection.passthrough
+        ...selection.passthrough,
+        ...componentFilters
       ],
       env: phase.env
     }]
