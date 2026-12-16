@@ -40,6 +40,11 @@ validate_positive_integer BUILD_POLL_SECONDS 2
 #   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --resume   # finish an interrupted one
 #   WAIT_FOR_BUILD=1 scripts/deploy-stage.sh --supersede  # replace a stuck one
 #
+# SKIP_LIVE_TESTS=1 skips the live browser tests (yarn test:e2e:nuxt-live)
+# after the rollout. The rollout health, identity endpoint, public-resource
+# check and the guarded receipt still run, so the release is recorded as
+# usual. Use it for quick iteration on Stage and run the live tests later.
+#
 # --supersede deploys the current origin/stage over a pending release whose
 # job is live but which cannot finish (for example because its own frozen
 # live checks no longer pass). The new release checks that the pending
@@ -737,15 +742,18 @@ fi
 
 verification_started=$SECONDS
 PUBLIC_RESOURCE_ORIGIN=https://stage.litteraturbanken.se node "$repo_root/nuxt/scripts/verify-public-resource.mjs"
-(
-  cd "$repo_root"
-  LITTB_EXPECTED_GIT_SHA="$git_sha" \
-  LITTB_EXPECTED_IMAGE_DIGEST="$image_digest" \
-  LITTB_NUXT_LIVE_ORIGIN=https://stage.litteraturbanken.se \
-    yarn test:e2e:nuxt-live
-)
-
-echo "Stage browser verification completed in $((SECONDS - verification_started))s"
+if [ "${SKIP_LIVE_TESTS:-0}" = "1" ]; then
+  echo "SKIP_LIVE_TESTS=1: skipped the live browser tests against Stage (run them later with LITTB_NUXT_LIVE_ORIGIN=https://stage.litteraturbanken.se yarn test:e2e:nuxt-live)"
+else
+  (
+    cd "$repo_root"
+    LITTB_EXPECTED_GIT_SHA="$git_sha" \
+    LITTB_EXPECTED_IMAGE_DIGEST="$image_digest" \
+    LITTB_NUXT_LIVE_ORIGIN=https://stage.litteraturbanken.se \
+      yarn test:e2e:nuxt-live
+  )
+  echo "Stage browser verification completed in $((SECONDS - verification_started))s"
+fi
 
 record_command="$("${release_cli[@]}" validate "$repo_root" "$LB_INFRA_REPOSITORY" "$lease_file" "$deployment_file")"
 receipt_file="$repo_root/.stage-receipts/frontend-$git_sha.json"
