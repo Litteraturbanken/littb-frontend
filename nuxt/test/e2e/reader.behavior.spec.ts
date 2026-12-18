@@ -2015,7 +2015,7 @@ test("goto accepts only exact page names and preserves the raw destination query
   await expect(page).toHaveURL(
     `${readerPath}?bare&plus=a+b&percent=a+b&repeat=/&repeat=/`
   )
-  await expect(goto.getByRole("status")).toHaveText("Sidan finns inte i verket.")
+  await expect(goto.getByRole("alert")).toHaveText("Sidan finns inte i verket.")
 
   await input.fill("-1")
   await input.press("Enter")
@@ -2027,6 +2027,69 @@ test("goto accepts only exact page names and preserves the raw destination query
     `${storedNextReaderPath}${rawQuery}`
   )
 })
+
+for (const layout of [
+  { name: "phone", width: 390, wideBook: false },
+  { name: "narrow desktop", width: 1056, wideBook: false },
+  { name: "wide book", width: 1056, wideBook: true }
+]) {
+  test(`an unknown goto page explains itself inside the sidebar (${layout.name})`, async ({
+    isMobile,
+    page
+  }) => {
+    test.skip(isMobile && layout.width > 568, "a touch phone has no desktop-width sidebar")
+    await page.setViewportSize({ width: layout.width, height: 800 })
+    await page.goto(readerPath, { waitUntil: "networkidle" })
+    if (layout.wideBook) {
+      await page.locator(".etext").evaluate(element => {
+        const line = document.createElement("div")
+        line.textContent = "Ett mycket långt versrad ".repeat(40)
+        element.prepend(line)
+      })
+    }
+    // The page counter of a long work is wider than the fixture's "-2 av -1".
+    await page.locator("form.goto .pages").evaluate(element => {
+      element.textContent = "xxxviii av 1024"
+    })
+    const documentWidth = () => page.evaluate(() => document.documentElement.scrollWidth)
+    const widthBefore = await documentWidth()
+
+    const goto = page.locator(".reader-navigation form.goto")
+    await goto.getByRole("button", { name: /Gå till sida/ }).click()
+    const input = goto.getByRole("textbox", { name: "Gå till sida" })
+    const submit = goto.getByRole("button", { name: "Gå till angiven sida" })
+    await expect(input).toBeFocused()
+    await input.fill("finns-inte")
+    await input.press("Enter")
+
+    const message = goto.getByRole("alert")
+    await expect(message).toHaveText("Sidan finns inte i verket.")
+    await expect(input).toHaveAttribute("aria-invalid", "true")
+    await expect(input).toHaveAttribute("aria-describedby", "reader-goto-message")
+    await message.scrollIntoViewIfNeeded()
+    await expect(message).toBeInViewport({ ratio: 1 })
+    const sidebar = await page.locator("#toolkit-right").boundingBox()
+    for (const element of [message, input, submit]) {
+      const box = await element.boundingBox()
+      expect(box && sidebar).toBeTruthy()
+      expect(box!.x).toBeGreaterThanOrEqual(sidebar!.x - 0.5)
+      expect(box!.x + box!.width).toBeLessThanOrEqual(sidebar!.x + sidebar!.width + 0.5)
+    }
+    expect(await documentWidth()).toBe(widthBefore)
+
+    await input.fill("-")
+    await expect(message).toHaveText("")
+    await expect(input).not.toHaveAttribute("aria-invalid")
+    await input.fill("finns-inte")
+    await submit.click()
+    await expect(message).toHaveText("Sidan finns inte i verket.")
+
+    await input.fill("-1")
+    await submit.click()
+    await expect(page).toHaveURL("/författare/SöderbergH/titlar/DoktorGlas/sida/-1/etext")
+    await expect(page.locator(".reader-page-position")).toHaveText("-1 av 3")
+  })
+}
 
 test("direct and hash-only fragments preserve the server-captured raw Reader identity", async ({
   page

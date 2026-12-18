@@ -395,22 +395,60 @@
                 border: 1px solid lightgray;
             }
 
+            input[aria-invalid="true"] {
+                border-color: var(--primary-color);
+            }
+
             .goto-submit {
                 appearance: none;
-                background: transparent;
-                border: 0;
+                background: #fff;
+                border: 1px solid lightgray;
+                box-sizing: border-box;
                 color: inherit;
                 cursor: pointer;
                 font: inherit;
-                line-height: inherit;
-                margin: 0 0 0 4px;
-                padding: 0;
+                height: 18px;
+                line-height: 16px;
+                margin: 0 0 0 3px;
+                min-width: 22px;
+                padding: 0 4px;
                 vertical-align: bottom;
+
+                &:hover {
+                    background: #f3f3f3;
+                    border-color: gray;
+                }
+
+                &:focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 1px;
+                }
+
+                .fa {
+                    line-height: 16px;
+                    vertical-align: top;
+                }
             }
 
             .fa {
                 font-size: 1em;
                 vertical-align: bottom;
+            }
+
+            // The input and submit button stay together (and wrap below the page
+            // count in a narrow sidebar); the message
+            // wraps on its own line inside the sidebar so it never widens the page.
+            .goto-message {
+                display: block;
+                font-size: 0.8em;
+                color: var(--primary-color);
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: anywhere;
+
+                &:not(:empty) {
+                    margin-top: 0.3em;
+                }
             }
         }
 

@@ -2525,6 +2525,10 @@ function submitGoto(): void {
   queueReaderPage(gotoPage.value)
 }
 
+watch(gotoPage, () => {
+  gotoMessage.value = ""
+})
+
 watch(readerRequestIdentity, () => {
   clearSliderDraft()
   showGotoInput.value = false
@@ -2709,12 +2713,19 @@ watch(readerRequestIdentity, () => {
                 tabindex="-1"
               >Gå till sista sidan</a>
               <br>
-              <form class="goto mb-[0.4em] block whitespace-nowrap mr-[2px] sc" @submit.prevent="submitGoto"><button type="button" class="reader-action-button" @click="toggleGoto">Gå till sida . . .
+              <form class="goto mb-[0.4em] block mr-[2px] sc" @submit.prevent="submitGoto"><button type="button" class="reader-action-button whitespace-nowrap" @click="toggleGoto">Gå till sida . . .
                 <span v-if="!missingReader" class="pages mr-[3px] text-[0.8em]">{{ pageRouteDraftName }} av {{ reader.endPageName || reader.pageCount }}</span></button>
                 <template v-if="showGotoInput">
-                  <input ref="gotoInput" v-model="gotoPage" type="text" aria-label="Gå till sida">
-                  <button type="submit" class="goto-submit" aria-label="Gå"><i class="fa fa-angle-double-right" /></button>
-                  <span v-if="gotoMessage" class="goto-message" role="status">{{ gotoMessage }}</span>
+                  <span class="goto-controls whitespace-nowrap"><input
+                    ref="gotoInput"
+                    v-model="gotoPage"
+                    type="text"
+                    aria-label="Gå till sida"
+                    :aria-invalid="gotoMessage ? 'true' : undefined"
+                    :aria-describedby="gotoMessage ? 'reader-goto-message' : undefined"
+                  >
+                  <button type="submit" class="goto-submit" aria-label="Gå till angiven sida" title="Gå till angiven sida"><i class="fa fa-angle-double-right" aria-hidden="true" /></button></span>
+                  <span id="reader-goto-message" class="goto-message" role="alert">{{ gotoMessage }}</span>
                 </template>
               </form>
 
