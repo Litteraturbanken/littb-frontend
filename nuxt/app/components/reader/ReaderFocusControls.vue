@@ -35,6 +35,17 @@ let focusAfterBarToggle: "show" | "hide" | null = null
 type FocusViewportStyle = CSSProperties & Record<`--reader-focus-${string}`, string>
 const focusViewportStyle = shallowRef<FocusViewportStyle>({})
 let focusViewportFrame: number | null = null
+const toolbar = shallowRef<HTMLElement | null>(null)
+let toolbarObserver: ResizeObserver | undefined
+const barHeightProperty = "--reader-focus-bar-height"
+
+// The page reserves this much room below its content (reader.scss), so the end
+// of the content can scroll above the fixed toolbar. Keep the last shown
+// height while the toolbar is hidden, so hiding it does not shift the page.
+function publishToolbarHeight(): void {
+  const height = toolbar.value?.offsetHeight ?? 0
+  if (height > 0) document.documentElement.style.setProperty(barHeightProperty, `${height}px`)
+}
 
 function syncFocusViewport(): void {
   const viewport = window.visualViewport
@@ -62,6 +73,9 @@ function scheduleFocusViewportSync(): void {
 
 onMounted(() => {
   syncFocusViewport()
+  toolbarObserver = new ResizeObserver(publishToolbarHeight)
+  if (toolbar.value) toolbarObserver.observe(toolbar.value)
+  publishToolbarHeight()
   document.addEventListener("load", syncFocusViewport, true)
   window.addEventListener("resize", syncFocusViewport)
   window.visualViewport?.addEventListener("resize", syncFocusViewport)
@@ -69,6 +83,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  toolbarObserver?.disconnect()
+  document.documentElement.style.removeProperty(barHeightProperty)
   if (focusViewportFrame !== null) cancelAnimationFrame(focusViewportFrame)
   document.removeEventListener("load", syncFocusViewport, true)
   window.removeEventListener("resize", syncFocusViewport)
@@ -142,7 +158,7 @@ function navigatePage(event: MouseEvent, href: string): void {
       />
 
       <Transition name="reader-focus-bar">
-        <div v-show="barVisible" id="reader-focus-toolbar" class="bottomBar" role="toolbar" aria-label="Läsfokus">
+        <div v-show="barVisible" id="reader-focus-toolbar" ref="toolbar" class="bottomBar" role="toolbar" aria-label="Läsfokus">
           <button
             ref="hideBarToggle"
             type="button"
