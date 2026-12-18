@@ -5,6 +5,7 @@ let libraryTooltipSequence = 0
 
 type LibraryTooltipState = {
   content: string
+  delay: number
   hovered: boolean
   focused: boolean
   timer: ReturnType<typeof setTimeout> | null
@@ -92,7 +93,12 @@ function showLibraryTooltip(element: HTMLElement, state: LibraryTooltipState): v
     popup.style.transform = "translate(-50%, -100%)"
     state.popup = popup
     element.setAttribute("aria-describedby", id)
-  }, libraryTooltipDelay)
+  }, state.delay)
+}
+
+/** `v-library-tooltip.immediate` opens without the Library list's hover delay. */
+function libraryTooltipDelayFor(binding: DirectiveBinding<string>): number {
+  return binding.modifiers.immediate ? 0 : libraryTooltipDelay
 }
 
 function updateLibraryTooltipVisibility(
@@ -126,6 +132,7 @@ function mountLibraryTooltip(
   }
   const state: LibraryTooltipState = {
     content: binding.value || "",
+    delay: libraryTooltipDelayFor(binding),
     hovered: false,
     focused: false,
     timer: null,
@@ -169,6 +176,7 @@ export const libraryTooltipDirective: ObjectDirective<HTMLElement, string> = {
     }
     if (state.content !== binding.value) hideLibraryTooltip(element, state)
     state.content = binding.value || ""
+    state.delay = libraryTooltipDelayFor(binding)
     updateLibraryTooltipTabIndex(element, state, vnode)
     if (!state.content) {
       state.cleanup()

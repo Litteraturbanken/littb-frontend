@@ -14,6 +14,9 @@ import {
   sanitizeAuthorHtml
 } from "~/lib/author-profile"
 import { canonicalNuxtHref, isNuxtInternalHref } from "~/lib/internal-navigation"
+import { libraryTooltipDirective } from "~/directives/library-tooltip"
+
+const vLibraryTooltip = libraryTooltipDirective
 
 const props = defineProps<{
   response: AuthorWorksResponse
@@ -109,13 +112,22 @@ function isDownloadTitle(work: AuthorWork): boolean {
                       </NuxtLink>
                     </td>
                     <td>
-                      <span class="title" :title="work.title_tooltip ?? undefined">
-                        <a v-if="isDownloadTitle(work)" :href="work.title_url" target="_self">
+                      <span class="title">
+                        <a
+                          v-if="isDownloadTitle(work)"
+                          v-library-tooltip.immediate="work.title_tooltip ?? ''"
+                          :href="work.title_url"
+                          target="_self"
+                        >
                           {{ work.short_title || work.title }}<template
                             v-if="work.imprint_year && !isInfopostTitle(work)"
                           >{{ " " }}<span>({{ work.imprint_year }})</span></template>
                         </a>
-                        <NuxtLink v-else :to="canonicalNuxtHref(work.title_url)">
+                        <NuxtLink
+                          v-else
+                          v-library-tooltip.immediate="work.title_tooltip ?? ''"
+                          :to="canonicalNuxtHref(work.title_url)"
+                        >
                           {{ work.short_title || work.title }}<template
                             v-if="work.imprint_year && !isInfopostTitle(work)"
                           >{{ " " }}<span>({{ work.imprint_year }})</span></template>
