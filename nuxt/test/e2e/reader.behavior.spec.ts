@@ -2804,6 +2804,79 @@ for (const width of [1440, 1024, 768]) {
   })
 }
 
+// Scrolled to the end, the end of the page content must clear the toolbar.
+async function focusContentEndAboveToolbar(page: Page) {
+  return page.evaluate(async () => {
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    window.scrollTo(0, document.scrollingElement!.scrollHeight)
+    await frame()
+    const etext = document.querySelector<HTMLElement>(".reader_main .etext")
+    let contentBottom: number
+    if (etext) {
+      const range = document.createRange()
+      range.selectNodeContents(etext)
+      contentBottom = Math.max(...Array.from(range.getClientRects())
+        .filter(rect => rect.height > 0)
+        .map(rect => rect.bottom))
+    } else {
+      contentBottom = document.querySelector(".reader_main img.faksimil")!.getBoundingClientRect().bottom
+    }
+    const toolbarTop = document.querySelector("#reader-focus-toolbar")!.getBoundingClientRect().top
+    return {
+      clearance: toolbarTop - contentBottom,
+      scrolled: document.scrollingElement!.scrollTop > 0
+    }
+  })
+}
+
+test("Läsfokus lets the end of scaled etext scroll above the toolbar", async ({ page }) => {
+  // The column is scaled with a transform, which leaves its layout height unscaled.
+  await page.setViewportSize({ width: 1280, height: 400 })
+  await page.goto(`${readerPath}?fokus`, { waitUntil: "networkidle" })
+  const toolbar = page.getByRole("toolbar", { name: "Läsfokus" })
+  await toolbar.getByRole("button", { name: "Textinställningar" }).click()
+  const larger = toolbar.getByRole("button", { name: "Större text" })
+  for (let step = 0; step < 12; step++) await larger.click()
+  await toolbar.getByRole("button", { name: "Textinställningar" }).click()
+
+  const end = await focusContentEndAboveToolbar(page)
+  expect(end.scrolled).toBe(true)
+  expect(end.clearance).toBeGreaterThan(4)
+  expect(end.clearance).toBeLessThan(40)
+})
+
+test("Läsfokus does not make scaled-down etext scroll when it fits above the toolbar", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.goto(`${readerPath}?fokus`, { waitUntil: "networkidle" })
+  await expect(page.getByRole("toolbar", { name: "Läsfokus" })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    const root = document.scrollingElement!
+    return root.scrollHeight - root.clientHeight
+  })).toBe(0)
+})
+
+for (const width of [1440, 1024]) {
+  test(`Läsfokus faksimil starts at the top and scrolls clear of the toolbar at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 500 })
+    await page.goto("/författare/AarnsethF/titlar/Rallarliv/sida/58/faksimil?fokus", {
+      waitUntil: "networkidle"
+    })
+    await expect(page.getByRole("toolbar", { name: "Läsfokus" })).toBeVisible()
+    const scan = page.locator(".reader_main img.faksimil")
+    await expect(scan).toBeVisible()
+
+    const end = await focusContentEndAboveToolbar(page)
+    expect(end.scrolled).toBe(true)
+    expect(end.clearance).toBeGreaterThan(4)
+    expect(end.clearance).toBeLessThan(40)
+
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect.poll(async () => (await scan.boundingBox())?.y).toBe(0)
+  })
+}
+
 for (const variant of [
   { media: "etext", path: readerPath },
   { media: "faksimil", path: "/författare/AarnsethF/titlar/Rallarliv/sida/58/faksimil" }

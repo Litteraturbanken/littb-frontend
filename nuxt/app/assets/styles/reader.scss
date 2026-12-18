@@ -631,6 +631,18 @@
         }
     }
 
+    // A scan starts at the top of the window, as the etext column does
+    // (its own top margin is dropped below): the body's 2% padding and the
+    // #mainview top margin would otherwise leave a strip above the image that
+    // widens with the window.
+    &:has(.reader_main.focus.type-faksimil) {
+        padding-top: env(safe-area-inset-top, 0px);
+
+        #mainview {
+            margin-top: 0;
+        }
+    }
+
     .reader-page {
         width: auto;
     }
@@ -639,6 +651,11 @@
         box-sizing: border-box;
         flex: none;
         height: 100%;
+        // The fixed toolbar covers the bottom of the window, so let the page
+        // scroll on until the end of the content sits just above it. The
+        // body's height is the window's, so its own bottom padding cannot do
+        // this.
+        padding-bottom: calc(var(--reader-focus-bar-height, 0px) + 1rem);
         width: auto;
 
         &.type-faksimil {
@@ -652,8 +669,13 @@
         // Keep the work's own etext width (as in the normal reader), but never
         // wider than what fits once scaled, and scale around the top centre so
         // the column stays centred without horizontal overflow.
+        // The transform leaves the layout height unscaled; the bottom margin
+        // (which the padding above keeps inside .reader_main) makes the page
+        // end where the scaled column ends.
         .etext {
-            margin: 0 auto;
+            margin: 0 auto calc(
+                var(--reader-focus-etext-height, 0px) * (var(--reader-focus-scale, 1) - 1)
+            );
             max-width: calc(100% / var(--reader-focus-scale, 1));
             min-height: 0;
             transform: scale(var(--reader-focus-scale, 1));

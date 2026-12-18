@@ -24,6 +24,7 @@ import {
 import { readerManifestPartAuthorLabel } from "#shared/utils/reader-author"
 import { readerSliderGeometryStyles } from "#shared/utils/reader-slider"
 import nyaVagarLogo from "~/assets/img/lb_logga_nyavagar_2.2021.svg"
+import { useElementLayoutHeight } from "~/composables/useElementLayoutHeight"
 import { useLbApiClient } from "~/composables/useLbApiClient"
 import type { components } from "~/lib/api/generated/lbapi"
 import { isSnapshotUnavailable } from "~/lib/api/snapshot"
@@ -815,12 +816,27 @@ const focusTextScaleInitialized = useState(
   `reader-focus-scale-initialized:${focusStateKey}`,
   () => false
 )
+const readerMain = ref<HTMLElement | null>(null)
+const focusEtext = shallowRef<HTMLElement | null>(null)
+watch([readerMain, etextReader, focusMode], () => {
+  focusEtext.value = focusMode.value
+    ? readerMain.value?.querySelector<HTMLElement>(":scope > .etext") ?? null
+    : null
+}, { flush: "post", immediate: true })
+const focusEtextHeight = useElementLayoutHeight(focusEtext)
 // Läsfokus scales only the etext column (see reader.scss), so the scaled text
-// stays centred and within the window instead of widening the whole page.
-const focusReaderStyle = computed(() => focusMode.value && etextReader.value
-  ? { "--reader-focus-scale": String(focusTextScale.value) }
-  : undefined
-)
+// stays centred and within the window instead of widening the whole page. The
+// transform leaves the layout height unscaled, so reader.scss also needs the
+// unscaled height to make the page end where the scaled text ends.
+const focusReaderStyle = computed(() => {
+  if (!focusMode.value || !etextReader.value) return undefined
+  return {
+    "--reader-focus-scale": String(focusTextScale.value),
+    ...(focusEtextHeight.value === null
+      ? {}
+      : { "--reader-focus-etext-height": `${focusEtextHeight.value}px` })
+  }
+})
 const ocrMode = computed(() => Boolean(
   explicitOcrRequested.value && facsimileReader.value?.ocrOverlay
 ))
@@ -2521,6 +2537,7 @@ watch(readerRequestIdentity, () => {
   <div class="reader-page">
     <template v-if="reader">
       <section
+        ref="readerMain"
         :class="[
           'reader_main',
           'state-not-parallel',
