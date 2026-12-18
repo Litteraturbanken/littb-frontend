@@ -1101,7 +1101,6 @@ async function runWorkSearch(submission: WorkSearchSubmission): Promise<void> {
   const generation = workSearchGeneration
   const controller = new AbortController()
   workSearchController = controller
-  workSearchMessage.value = ""
   try {
     const result = await runtimeClient.GET("/works/{work_id}/search-hits", {
       signal: controller.signal,
@@ -1121,6 +1120,8 @@ async function runWorkSearch(submission: WorkSearchSubmission): Promise<void> {
       }
     })
     if (!isCurrentWorkSearch(generation, controller)) return
+    // An earlier message stays until this search has an outcome, so the panel
+    // does not shrink and regrow around the pending request.
     if (result.error) {
       workSearchMessage.value = "Sökningen kunde inte genomföras."
       return
@@ -1132,6 +1133,7 @@ async function runWorkSearch(submission: WorkSearchSubmission): Promise<void> {
         : "Sökningen kunde inte genomföras."
       return
     }
+    workSearchMessage.value = ""
     await navigateRawFullPath(workSearchHitHref(response.hit, { ...submission, snapshot: response.snapshot }))
   } catch (searchError) {
     if (isCurrentWorkSearch(generation, controller) && !isAbortError(searchError)) {

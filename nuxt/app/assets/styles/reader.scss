@@ -139,7 +139,11 @@
             }
 
             &.searching {
-                button {
+                // Only the submit button gives way to the spinner. The search
+                // options are buttons too (production renders them as spans),
+                // and hiding them blanked every label but its check mark while
+                // the search was pending.
+                form button {
                     display: none;
                 }
 
