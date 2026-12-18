@@ -582,6 +582,13 @@ const authorOptions = computed(() => {
   )))
 })
 
+const authorOptionParts = computed(() => new Map(
+  (catalog.value?.authors ?? []).map(author => [
+    author.author_id,
+    { ...authorName(author), year: authorYear(author) }
+  ])
+))
+
 const authorSelectOptions = computed(() => [
   { value: "all", label: "Alla författare" },
   ...authorOptions.value.map(author => ({
@@ -821,7 +828,20 @@ useHead(() => ({
             searchable
             @query="authorSearch = $event"
             @update:single-value="chooseAuthor"
-          />
+          >
+            <!-- Production's select2 template: only the surname is small caps. -->
+            <template #option="{ option }">
+              <template v-if="authorOptionParts.has(option.value)">
+                <span class="surname sc">{{ authorOptionParts.get(option.value)!.surname }}</span><span
+                  v-if="authorOptionParts.get(option.value)!.given"
+                  class="firstname"
+                >, {{ authorOptionParts.get(option.value)!.given }}</span>{{ " " }}<span
+                  class="year"
+                >{{ authorOptionParts.get(option.value)!.year }}</span>
+              </template>
+              <template v-else>{{ option.label }}</template>
+            </template>
+          </SearchMultiSelect>
         </div>
 
         <SearchSingleSelect
@@ -1013,6 +1033,16 @@ useHead(() => ({
   vertical-align: middle;
   width: 200px !important;
   margin-bottom: 0;
+}
+/* Production's select2 author menu: options wrap inside the 200px menu in
+   the regular Requiem face; only the surname is small caps. */
+.author_select :deep(.multiselect__option) {
+  padding: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: "Requiem En Dash", "Requiem Text A", "Requiem Text B", "Requiem Unicode Fallback", georgia, serif;
+  line-height: 1.2;
+  text-transform: none;
 }
 .controls {
   display: flex;
