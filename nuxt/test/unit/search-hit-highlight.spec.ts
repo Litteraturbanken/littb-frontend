@@ -136,3 +136,58 @@ describe("markEditorEtextHtml", () => {
     })).toBe(overlay)
   })
 })
+
+describe("words hyphenated across a line break", () => {
+  // Shape of res_00016.html in lb8203278 (Strindberg, Abu Casems tofflor, page 17):
+  // the search index joins "Skomaka" + "ren" into one token with id w16_13.
+  const page = (hyphen: string, gap = "\n<br/>") =>
+    '<p><span class="w" id="w16_12">:</span> <span class="w" id="w16_13">Skomaka</span>'
+    + `<span class="w" id="w16_14">${hyphen}</span>${gap}<span class="w" id="w16_15">ren</span>`
+    + '<span class="w" id="w16_16">;</span> <span class="w" id="w16_17">i</span></p>'
+  const marker = (fromWordId: string, toWordId: string) => ({
+    fromWordId,
+    hitPageIndex: 16,
+    hitPageName: "17",
+    pageIndex: 16,
+    pageName: "17",
+    toWordId
+  })
+  const marked = (html: string) => Array.from(
+    new DOMParser().parseFromString(html, "text/html").querySelectorAll(".markee"),
+    span => span.id
+  )
+
+  test.each(["-", "\u00ad"])("extends a one-word Reader etext hit over the hyphen (%j)", hyphen => {
+    expect(marked(markReaderSearchEtextHtml(
+      issueManagedReaderHtml(page(hyphen)), marker("w16_13", "w16_13")
+    ))).toEqual(["w16_13", "w16_14", "w16_15"])
+  })
+
+  test("extends a phrase hit that ends on the hyphenated word", () => {
+    expect(marked(markReaderSearchEtextHtml(
+      issueManagedReaderHtml(page("-")), marker("w16_12", "w16_13")
+    ))).toEqual(["w16_12", "w16_13", "w16_14", "w16_15"])
+  })
+
+  test("extends the editor etext highlight the same way", () => {
+    expect(marked(markEditorEtextHtml(issueEditorEtextHtml(page("-")), "w16_13", "w16_13")))
+      .toEqual(["w16_13", "w16_14", "w16_15"])
+  })
+
+  test.each([
+    ["a dash inside a line (compound word)", "-", ""],
+    ["a spaced dash", "-", " "],
+    ["a word that is not a hyphen", "och", "\n<br/>"]
+  ])("does not extend over %s", (_label, hyphen, gap) => {
+    expect(marked(markReaderSearchEtextHtml(
+      issueManagedReaderHtml(page(hyphen, gap)), marker("w16_13", "w16_13")
+    ))).toEqual(["w16_13"])
+  })
+
+  test("does not extend when the hyphen is not attached to the word", () => {
+    const html = page("-").replace('Skomaka</span><span', 'Skomaka</span> <span')
+    expect(marked(markReaderSearchEtextHtml(
+      issueManagedReaderHtml(html), marker("w16_13", "w16_13")
+    ))).toEqual(["w16_13"])
+  })
+})
