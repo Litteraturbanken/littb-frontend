@@ -708,3 +708,30 @@ test("converted profile navigation keeps SPA state and Back restores the profile
   ).__authorProfileSentinel)).toBe("profile-stayed-mounted")
   expect(problems).toEqual([])
 })
+
+test("info box headings use the small-caps face before the layout fonts settle", async ({ page }) => {
+  // Keep the shell in its font-loading state, as on a fast cached reload
+  // before hydration settles the layout fonts.
+  await page.route("**/assets/styles/fonts/601526/FD3D54C3A22C4D32B.css", route => route.abort())
+  await page.goto("/f%C3%B6rfattare/StrindbergA", { waitUntil: "domcontentloaded" })
+  await expect(page.locator("html")).toHaveClass(/\blayout-fonts-loading\b/)
+  const headings = page.locator(".portrait_container .ext_links h3.sc")
+  await expect(headings).toHaveCount(2)
+  for (const heading of await headings.all()) {
+    const fontFamily = await heading.evaluate(element => getComputedStyle(element).fontFamily)
+    expect(fontFamily).toMatch(/^"?Requiem En Dash"?, "?Requiem Text SC A"?/)
+  }
+})
+
+test("the phone-width main menu keeps production's dark link colour", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const path of ["/f%C3%B6rfattare/StrindbergA", "/f%C3%B6rfattare/StrindbergA/titlar"]) {
+    await page.goto(path)
+    await page.locator("[data-site-navigation-ready=true]").waitFor()
+    const links = page.getByRole("navigation", { name: "Huvudnavigation" }).locator(".mainnav a")
+    await expect(links.first()).toBeVisible()
+    for (const link of await links.all()) {
+      await expect(link, path).toHaveCSS("color", "rgb(51, 51, 51)")
+    }
+  }
+})
