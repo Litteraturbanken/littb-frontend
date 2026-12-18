@@ -606,3 +606,34 @@ test("keeps the author shell while loading works and reuses both tabs", async ({
   expect(await authorWorksRequests(request)).toEqual(["/v2/authors/StrindbergA/works"])
   expect(apiRequests.filter(url => !url.endsWith("/works"))).toEqual([])
 })
+
+test("shortened work titles show the site tooltip with the full title instead of a native title", async ({
+  page
+}) => {
+  await page.goto(richTitlesPath, { waitUntil: "networkidle" })
+  const titleCells = page.locator(".contenttable .title")
+  await expect(titleCells.first()).toBeVisible()
+  await expect(page.locator(".contenttable [title]")).toHaveCount(0)
+
+  const shortened = page.locator(".contenttable .title a", { hasText: "Förord" }).first()
+  const tooltip = page.getByRole("tooltip")
+  await expect(tooltip).toHaveCount(0)
+  await shortened.hover()
+  await expect(tooltip).toHaveCount(1, { timeout: 300 })
+  await expect(tooltip).toHaveText("Förord till Ett drömspel")
+  await expect(tooltip).toHaveClass(/tooltip top in/)
+  await expect(shortened).toHaveAttribute("aria-describedby", await tooltip.getAttribute("id") ?? "")
+  await page.mouse.move(0, 0)
+  await expect(tooltip).toHaveCount(0)
+
+  await shortened.focus()
+  await expect(tooltip).toHaveText("Förord till Ett drömspel")
+  await shortened.blur()
+  await expect(tooltip).toHaveCount(0)
+
+  const untruncated = page.locator(".contenttable .title a", { hasText: "Bland franska bönder" })
+    .first()
+  await untruncated.hover()
+  await page.waitForTimeout(150)
+  await expect(tooltip).toHaveCount(0)
+})
