@@ -3344,7 +3344,11 @@ grundform-clean {
         }
     }
 
-    .content {
+    // The list box grows with its content, so the document scrolls. Match the
+    // base rule's own selector: the reader layout repeats that rule
+    // (reader-base.scss), and once a work has been opened its later copy
+    // would otherwise win and turn the box into a 75vh scroll area.
+    .content:not(.unbox) {
         height : auto;
         // overflow : visible;
         // padding : 0;
