@@ -172,6 +172,11 @@ export function createPlaywrightConfig({
       }
     },
     {
+      name: "webkit-presentations",
+      testMatch: /e2e\/presentation-index-back\.behavior\.spec\.ts/,
+      use: { ...devices["Desktop Safari"] }
+    },
+    {
       name: "webkit-reader-faksimil",
       testMatch: /e2e\/reader-(faksimil-webkit|modal-blur-stability)\.behavior\.spec\.ts/,
       use: {

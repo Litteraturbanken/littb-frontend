@@ -132,7 +132,13 @@ function cancelPresentationContent(): void {
   presentationAsyncData.clear()
 }
 
-onBeforeRouteLeave(cancelPresentationContent)
+// Leaving aborts content still loading. Rendered content stays until the page
+// unmounts: the router records the window's scroll position for Back only
+// after the leave guards, and clearing it here would first collapse the page
+// and clamp that position to the top.
+onBeforeRouteLeave(() => {
+  if (presentationPending.value) cancelPresentationContent()
+})
 onBeforeUnmount(cancelPresentationContent)
 const metadata = computed(() => isIndex.value
   ? {
