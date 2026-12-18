@@ -694,7 +694,7 @@ test("Presentation route transitions replace all document head and body state be
   await navigateClient(page, "/definitely-not-a-route")
   await expect(page).toHaveTitle("Sidan kan inte hittas | Litteraturbanken")
   await expect(descriptionMeta(page)).toHaveCount(0)
-  await expect(page.locator("body")).toHaveClass("focus ready")
+  await expect(page.locator("body")).toHaveClass(/^(?=.*\bfocus\b)(?=.*\bready\b)(?=.*\bpage-error\b)/u)
   await expect(page.locator("body")).not.toHaveClass(/\bpage-presentation\b/)
   await expect(page.locator("body")).not.toHaveClass(/\bsubpage\b/)
   await expect(page.locator("body")).not.toHaveClass(/\bbkg-/)
