@@ -6,6 +6,29 @@ import {
 } from "#shared/utils/renderable-html"
 import { parseHtmlDocument } from "./html-document"
 
+/**
+ * The text pipeline joins a word hyphenated across a line break ("Skomaka-",
+ * line break, "ren") into one search token that carries the first half's word
+ * id, so a hit on the whole word ends on the first half. The reader page keeps
+ * both halves and the hyphen as their own spans, with a <br> after the hyphen.
+ * Returns the span index of the second half when the span at `end` is such a
+ * first half, so the highlight covers the whole word; otherwise `end`.
+ */
+function extendOverLineBreakHyphen(spans: readonly Element[], end: number): number {
+  const word = spans[end]
+  const hyphen = spans[end + 1]
+  const secondHalf = spans[end + 2]
+  if (!word || !hyphen || !secondHalf) return end
+  if (word.nextSibling !== hyphen) return end
+  const hyphenText = hyphen.textContent?.trim()
+  if (hyphenText !== "-" && hyphenText !== "\u00ad") return end
+
+  let node = hyphen.nextSibling
+  while (node && node.nodeType === 3 && !node.textContent?.trim()) node = node.nextSibling
+  if (!node || node.nodeType !== 1 || (node as Element).tagName.toLowerCase() !== "br") return end
+  return secondHalf.textContent?.trim() ? end + 2 : end
+}
+
 function markSimpleContiguousWords(
   html: string,
   fromWordId: string,
@@ -16,8 +39,9 @@ function markSimpleContiguousWords(
   if (!root) return null
   const spans = Array.from(root.querySelectorAll("span[id]"))
   const start = spans.findIndex(span => span.getAttribute("id") === fromWordId)
-  const end = spans.findLastIndex(span => span.getAttribute("id") === toWordId)
-  if (start < 0 || end < start) return null
+  const lastEnd = spans.findLastIndex(span => span.getAttribute("id") === toWordId)
+  if (start < 0 || lastEnd < start) return null
+  const end = extendOverLineBreakHyphen(spans, lastEnd)
   for (let position = start; position <= end; position += 1) {
     spans[position]!.classList.add("markee")
     if ((position - start) % 2 === 1) spans[position]!.classList.add("flip")
@@ -80,8 +104,9 @@ function markReaderSearchHtml(html: string, marker: ReaderSearchMarker): string 
   if (!isValidDuplicateGroup(startMatches) || !isValidDuplicateGroup(endMatches)) return null
 
   const start = spans.indexOf(startMatches[0]!)
-  const end = spans.indexOf(endMatches.at(-1)!)
-  if (start < 0 || end < start) return null
+  const lastEnd = spans.indexOf(endMatches.at(-1)!)
+  if (start < 0 || lastEnd < start) return null
+  const end = extendOverLineBreakHyphen(spans, lastEnd)
 
   for (let index = start; index <= end; index += 1) {
     spans[index]!.classList.add("markee")
