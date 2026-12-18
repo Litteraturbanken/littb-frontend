@@ -4185,7 +4185,8 @@ const handleFixtureRequest = async (request, response) => {
       "omitted-range-field-200",
       "pdf-primary-200",
       "long-mixed-media-author-200",
-      "secondary-female-author-200"
+      "secondary-female-author-200",
+      "long-author-name-200"
     ])
     if (
       body === null || typeof body !== "object" || Array.isArray(body)
@@ -5557,6 +5558,21 @@ const handleFixtureRequest = async (request, response) => {
       const primary = catalog.authors.find(author => author.author_id === "StrindbergA")
       const secondary = catalog.authors.find(author => author.author_id === "WahlenbergA")
       if (target && primary && secondary) target.authors = [primary, secondary]
+      return sendJson(response, 200, catalog)
+    }
+    if (dramawebbenCatalogFailure === "long-author-name-200") {
+      const catalog = dramawebbenCatalogFixture()
+      // Production's longest Dramawebben author index name; it cannot fit on
+      // one line of the 200px author menu.
+      catalog.authors.push({
+        author_id: "Kuylenstierna-WensterE",
+        full_name: "Elisabeth Kuylenstierna-Wenster",
+        name_for_index: "Kuylenstierna-Wenster, Elisabeth",
+        surname: "Kuylenstierna-Wenster",
+        gender: "female",
+        birth_year: "1869",
+        death_year: "1933"
+      })
       return sendJson(response, 200, catalog)
     }
     if (dramawebbenCatalogFailure === "long-mixed-media-author-200") {

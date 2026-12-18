@@ -1917,3 +1917,68 @@ test("a catalog 503 keeps the hydrated shell stable without leaking upstream tex
   expect(problems.filter(problem => !/status of 503 \(Service Unavailable\)/u.test(problem)))
     .toEqual([])
 })
+
+for (const width of [375, 768, 1024, 1440]) {
+  test(`author menu wraps long names and small-caps only the surname at ${width}px`, async ({
+    page,
+    request
+  }) => {
+    await setCatalogFailure(request, "long-author-name-200")
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto("/dramawebben/pjäser", { waitUntil: "networkidle" })
+
+    await page.getByRole("combobox", { name: "Visa författare", exact: true }).click()
+    const menu = page.locator(".author_select .multiselect__content-wrapper")
+    const longOption = menu.getByRole("option", { name: /Kuylenstierna-Wenster/u })
+    await expect(longOption).toBeVisible()
+
+    const layout = await menu.evaluate(wrapper => {
+      const options = [...wrapper.querySelectorAll<HTMLElement>(".multiselect__option")]
+      const box = (element: Element) => element.getBoundingClientRect()
+      const long = options.find(option => option.textContent?.includes("Kuylenstierna"))!
+      const short = options.find(option => option.textContent?.includes("Agrell"))!
+      const surname = long.querySelector(".surname")
+      const given = long.querySelector(".firstname")
+      const year = long.querySelector(".year")
+      const style = (element: Element | null) => element && {
+        fontFamily: getComputedStyle(element).fontFamily,
+        textTransform: getComputedStyle(element).textTransform,
+        text: element.textContent
+      }
+      return {
+        wrapperWidth: box(wrapper).width,
+        wrapperClientWidth: wrapper.clientWidth,
+        wrapperScrollWidth: wrapper.scrollWidth,
+        widestOption: Math.max(...options.map(option => box(option).width)),
+        overflowing: options.filter(option => option.scrollWidth > option.clientWidth).length,
+        lineHeight: Number.parseFloat(getComputedStyle(long).lineHeight),
+        longHeight: box(long).height,
+        shortHeight: box(short).height,
+        surname: style(surname),
+        given: style(given),
+        year: style(year)
+      }
+    })
+
+    expect(layout.wrapperScrollWidth).toBeLessThanOrEqual(layout.wrapperClientWidth)
+    expect(layout.widestOption).toBeLessThanOrEqual(layout.wrapperWidth)
+    expect(layout.overflowing).toBe(0)
+    // Production wraps "Kuylenstierna-Wenster, Elisabeth 1869–1933" onto
+    // three lines and keeps "Agrell, Alfhild 1849–1923" on one.
+    expect(layout.longHeight).toBeGreaterThan(layout.shortHeight + layout.lineHeight)
+    expect(layout.shortHeight).toBeCloseTo(31.1875, 0)
+
+    // Production renders only the surname in small caps; the lowercase
+    // transform makes the SC font draw every letter as a small capital.
+    expect(layout.surname).toEqual({
+      fontFamily: expect.stringContaining("Requiem Text SC"),
+      textTransform: "lowercase",
+      text: "Kuylenstierna-Wenster"
+    })
+    expect(layout.given?.fontFamily).not.toContain("Requiem Text SC")
+    expect(layout.given?.textTransform).toBe("none")
+    expect(layout.given?.text).toBe(", Elisabeth")
+    expect(layout.year?.fontFamily).not.toContain("Requiem Text SC")
+    expect(layout.year?.textTransform).toBe("none")
+  })
+}
