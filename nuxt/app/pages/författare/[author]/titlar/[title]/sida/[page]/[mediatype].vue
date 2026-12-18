@@ -18,6 +18,7 @@ import type { ManagedAssetHtml, ManagedStyleText } from "#shared/types/renderabl
 import type { ReaderSourceInfo } from "#shared/types/reader-source-info"
 import type { ReaderMissingPageData, ReaderPageData } from "#shared/types/reader-data"
 import { adjacentFacsimileSize } from "#shared/utils/facsimile-source"
+import { formatSwedishCount } from "#shared/utils/format-count"
 import {
   emptyRenderableHtml
 } from "#shared/utils/renderable-html"
@@ -1411,7 +1412,7 @@ const markedFacsimileReader = computed(() => {
 })
 const hitPosition = computed(() => {
   if (!searchState.value || !activeHit.value || !hitResponse.value) return null
-  return `Sökträff ${searchState.value.hit + 1} av ${hitResponse.value.total_hits}`
+  return `Sökträff ${formatSwedishCount(searchState.value.hit + 1)} av ${formatSwedishCount(hitResponse.value.total_hits)}`
 })
 const hitNavigationFailed = ref(false)
 const hitMessage = computed(() => {
@@ -1995,15 +1996,14 @@ async function runWorkSearch(state: CanonicalSearchState): Promise<void> {
   const controller = new AbortController()
   workSearchSubmissionController = controller
   workSearchPending.value = true
-  workSearchMessage.value = ""
   workSearchQuery.value = state.query
   try {
     const result = await requestFirstWorkSearchHit(currentReader, state, controller.signal)
     if (generation !== workSearchSubmissionGeneration) return
-    if (result.status === "error") {
-      workSearchMessage.value = "Sökningen kunde inte genomföras."
-      return
-    }
+    // An earlier message stays until this search has an outcome, so the panel
+    // does not shrink and regrow around the pending request.
+    workSearchMessage.value = result.status === "error" ? "Sökningen kunde inte genomföras." : ""
+    if (result.status === "error") return
     const searchFullPath = workSearchFullPath(state)
     const entryState = workSearchSnapshotEntryState(state, result.snapshot)
     if (result.status === "empty") {
@@ -2936,14 +2936,14 @@ ref="sidebarSourceInfoTrigger"
         <nav id="search_nav" class="active" aria-label="Sökträffsnavigering">
           <div v-if="searchState && hitResponse" class="text">
             <div>
-              <span class="num">{{ hitResponse.total_hits }}</span>
+              <span class="num">{{ formatSwedishCount(hitResponse.total_hits) }}</span>
               {{ hitResponse.total_hits === 1 ? "sökträff" : "sökträffar" }}
             </div>
             <div v-if="activeHit && isExactWorkSearchHit(activeHit)">
-              Träff <span>{{ activeHit.index + 1 }}</span>, sida {{ reader.pageName }}
+              Träff <span>{{ formatSwedishCount(activeHit.index + 1) }}</span>, sida {{ reader.pageName }}
             </div>
             <div v-else-if="activeHit">
-              Träff <span>{{ activeHit.index + 1 }}</span>
+              Träff <span>{{ formatSwedishCount(activeHit.index + 1) }}</span>
             </div>
           </div>
           <p v-if="searchState && hitMessage" class="text">{{ hitMessage }}</p>
