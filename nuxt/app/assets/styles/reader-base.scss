@@ -1,4 +1,7 @@
 @charset "UTF-8";
+// The reader layout's copy of the opening of styles.scss. Load it only through
+// layouts/reader.vue, which nests it under the layout's root class; rules for
+// the root element itself live there, as nesting cannot reach it.
 @use "sass:color";
 @use "sass:meta";
 @use "mixins" as *;
@@ -158,9 +161,6 @@ img {
 
 
 $textcolor : #333;
-:root {
-    --primary-color: #7A1400;
-}
 $dotted : thin dotted #7A1400;
 
 $transp : rgba(255,255,255,0.3);
@@ -209,10 +209,6 @@ blockquote {
     color : #333;
 }
 
-.chronology_inputs input {
-    width : 2.5rem;
-    border: 1px solid #999 !important;
-}
 
 .slider-large.rzslider {
     margin-right: 1.85rem;
@@ -654,11 +650,6 @@ input:focus, button.btn:focus {
 }
 .fixed {
     position : fixed;
-}
-
-html{
-  font-size : 16px;
-  height: 100%;
 }
 
 body {
