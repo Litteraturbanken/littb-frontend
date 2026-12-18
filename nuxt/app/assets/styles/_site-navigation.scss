@@ -47,9 +47,14 @@
             margin-right: 0;
         }
 
+    }
+
+    // Like production, author and About pages keep the dark link colour on
+    // their light backgrounds; the other stacked pages use white links.
+    // :where() keeps the specificity the route overrides below rely on.
+    body#{$pages}:where(:not(.page-authorInfo, .page-about)) #leftCorridor.site-navigation
         .mainnav a:not(:hover, :active) {
-            color: white;
-        }
+        color: white;
     }
 
     body#{$pages}:has(.site-shell) {

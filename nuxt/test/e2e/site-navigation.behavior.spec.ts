@@ -32,6 +32,12 @@ for (const width of [375, 390, 768]) {
           await expect(link).toHaveCSS("color", "rgb(255, 255, 255)")
         }
       }
+      // Production keeps the dark links on the light About and author pages.
+      if (["/om/ide", "/författare/StrindbergA"].includes(route)) {
+        for (const link of await navigation.locator(".mainnav a").all()) {
+          await expect(link, route).toHaveCSS("color", "rgb(51, 51, 51)")
+        }
+      }
     }
   })
 }

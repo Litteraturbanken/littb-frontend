@@ -48,7 +48,16 @@
     font-family: "Requiem En Dash", "Requiem Display A", "Requiem Display B", "Requiem Display Fallback", "Requiem Unicode Fallback", georgia, serif;
 }
 
-.layout-fonts-loading .page-epub .sc,
+// Small caps keep their own face while the layout fonts settle, so headings
+// such as the author info boxes' do not flash in Display before the swap.
+.layout-fonts-loading :is(
+    .page-start,
+    .page-library,
+    .page-epub,
+    .page-presentation,
+    .page-about,
+    .page-authorInfo
+) .sc,
 .layout-fonts-loading .page-about :is(.links, .help_submenu) {
     font-family: "Requiem En Dash", "Requiem Text SC A", "Requiem Text SC B", "Requiem Text SC Metric Fallback", "Requiem Unicode Fallback", serif;
 }
